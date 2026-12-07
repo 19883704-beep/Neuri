@@ -44,10 +44,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.model.AppBackdropMode
 import com.example.core.model.UserPlayerSettings
 import com.example.core.model.VisualThemePreset
+import com.example.ui.components.lumaDualChromaticBorder
 import com.example.ui.theme.DynamicColorEngine
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,6 +64,7 @@ internal fun VisualStyleCatalogSection(
     onToggleLockMotion: (Boolean) -> Unit,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
 
     SettingsSectionCard(title = "Estilos visuales rápidos") {
         Text(
@@ -133,7 +138,10 @@ internal fun VisualStyleCatalogSection(
                     isCustomized = isPresetCustomized(raw, preset),
                     accent = accent,
                     modifier = Modifier.width(204.dp),
-                    onClick = { onApplyPreset(preset) },
+                    onClick = {
+                        hapticEngine?.perform(LumaHapticEvent.ACCENT_APPLY, visualConfig)
+                        onApplyPreset(preset)
+                    },
                     testTag = "favorite_preset_${preset.name.lowercase()}",
                 )
             }
@@ -176,7 +184,10 @@ internal fun VisualStyleCatalogSection(
                     isCustomized = isPresetCustomized(raw, preset),
                     accent = accent,
                     modifier = Modifier.width(204.dp),
-                    onClick = { onApplyPreset(preset) },
+                    onClick = {
+                        hapticEngine?.perform(LumaHapticEvent.ACCENT_APPLY, visualConfig)
+                        onApplyPreset(preset)
+                    },
                     testTag = "preset_${preset.name.lowercase()}",
                 )
             }
@@ -237,20 +248,36 @@ private fun VisualThemePresetCard(
     testTag: String,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val resolvedIsLight = if (preset.adaptivePolarity) visualConfig.isLight else preset.themePolarity.isLight
     val primaryPair = DynamicColorEngine.resolveDualAccentPair(
         preset = preset.primaryAccent,
-        isLight = preset.themePolarity.isLight,
+        isLight = resolvedIsLight,
         enableDualPalette = preset.enableDualPalette,
         secondaryPreset = preset.secondaryAccent,
     )
-    val gradStart = Color(preset.gradientStartHex)
-    val gradEnd = Color(preset.gradientEndHex)
+    val gradStart = if (preset.adaptivePolarity && visualConfig.isLight) {
+        Color(AppBackdropMode.CRYSTAL_MIST.gradientStartHex)
+    } else {
+        Color(preset.gradientStartHex)
+    }
+    val gradEnd = if (preset.adaptivePolarity && visualConfig.isLight) {
+        Color(AppBackdropMode.CRYSTAL_MIST.gradientEndHex)
+    } else {
+        Color(preset.gradientEndHex)
+    }
     val cardRadius = preset.cornerRadiusDp.dp.coerceIn(10.dp, 22.dp)
 
     Surface(
         modifier = modifier
             .sizeIn(minHeight = 82.dp)
             .clip(RoundedCornerShape(cardRadius))
+            .then(
+                if (isSelected) {
+                    Modifier.lumaDualChromaticBorder(cornerRadius = cardRadius, strokeWidth = 1.5.dp)
+                } else {
+                    Modifier
+                },
+            )
             .clickable(onClick = onClick)
             .testTag(testTag),
         shape = RoundedCornerShape(cardRadius),

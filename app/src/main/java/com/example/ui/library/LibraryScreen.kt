@@ -86,16 +86,24 @@ import com.example.core.model.BottomBarStyle
 import com.example.core.model.CatalogTitle
 import com.example.core.model.LibraryTab
 import com.example.core.model.MediaCategory
+import com.example.core.model.MotionProfile
 import com.example.core.model.SeriesGroup
 import com.example.core.model.VideoItem
+import com.example.core.util.CatalogGrouper
 import com.example.ui.components.DynamicAmbientBackdrop
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
+import com.example.ui.components.lumaAnamorphicAccentSweep
+import com.example.ui.components.lumaDualChromaticBorder
+import com.example.ui.components.lumaLiquidTouchPulse
 import com.example.ui.components.lumaLiveOverlayBlur
+import com.example.ui.components.lumaPrismaticTapRipple
 import com.example.ui.components.lumaSpecularSheen
 import com.example.ui.components.lumaStaggeredEntrance
 import com.example.ui.theme.DynamicColorEngine
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import com.example.ui.theme.PearlSurface
 
@@ -104,6 +112,7 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     windowSizeClass: WindowSizeClass,
     onOpenPlayer: (String) -> Unit,
+    onFocusedPosterChanged: (Long?, String?) -> Unit = { _, _ -> },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -121,15 +130,42 @@ fun LibraryScreen(
         }
     }
 
-    val isExpandedWidth = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
-    val dominantAccent = remember(state.continueWatching, state.allVideos) {
-        DynamicColorEngine.resolveActiveTitleSeedColor(
-            videos = state.allVideos,
-            continueWatching = state.continueWatching,
+    val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
+
+    val featuredTitle = remember(state.catalogTitles, state.homeCategoryFilter) {
+        CatalogGrouper.selectFeaturedTitle(state.catalogTitles, state.homeCategoryFilter)
+    }
+    val focusedCatalogTitle = state.selectedCatalogTitle ?: featuredTitle
+    LaunchedEffect(focusedCatalogTitle?.accentColorArgb, focusedCatalogTitle?.coverThumbnailPath) {
+        onFocusedPosterChanged(
+            focusedCatalogTitle?.accentColorArgb,
+            focusedCatalogTitle?.coverThumbnailPath,
         )
     }
 
-    val visualConfig = LocalLumaVisualConfig.current
+    val isExpandedWidth = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
+    val dominantAccent = remember(
+        state.continueWatching,
+        state.allVideos,
+        focusedCatalogTitle?.accentColorArgb,
+    ) {
+        DynamicColorEngine.resolveActiveTitleSeedColor(
+            videos = state.allVideos,
+            continueWatching = state.continueWatching,
+            focusedAccentArgb = focusedCatalogTitle?.accentColorArgb,
+        )
+    }
+
+    val selectTabWithHaptics: (LibraryTab) -> Unit = { tab ->
+        if (tab != state.selectedTab) {
+            hapticEngine?.perform(LumaHapticEvent.PAGE_TRANSITION, visualConfig)
+        } else {
+            hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+        }
+        viewModel.selectTab(tab)
+    }
+
     val overlayActive = state.selectedCatalogTitle != null || state.editingVideo != null
     Box(
         modifier = Modifier
@@ -149,7 +185,7 @@ fun LibraryScreen(
             if (isExpandedWidth) {
                 LibraryNavigationRail(
                     selectedTab = state.selectedTab,
-                    onSelectTab = viewModel::selectTab,
+                    onSelectTab = selectTabWithHaptics,
                 )
             }
 
@@ -188,8 +224,14 @@ fun LibraryScreen(
                                 onToggleSearch = { viewModel.toggleHomeSearch() },
                                 onSearchQueryChange = viewModel::updateHomeSearchQuery,
                                 onClearSearch = viewModel::clearHomeSearch,
-                                onOpenTitleDetail = viewModel::openTitleDetail,
-                                onPlayVideo = onOpenPlayer,
+                                onOpenTitleDetail = { title ->
+                                    hapticEngine?.perform(LumaHapticEvent.WINDOW_OPEN, visualConfig)
+                                    viewModel.openTitleDetail(title)
+                                },
+                                onPlayVideo = { uri ->
+                                    hapticEngine?.perform(LumaHapticEvent.PRIMARY_ACTION, visualConfig)
+                                    onOpenPlayer(uri)
+                                },
                                 onEditMetadata = viewModel::openMetadataEditor,
                                 onAddFolder = { folderPicker.launch(null) },
                                 onPickVideos = {
@@ -205,7 +247,10 @@ fun LibraryScreen(
                                 state = state,
                                 columns = posterColumns,
                                 bottomPadding = bottomSafePadding,
-                                onSelectSeries = viewModel::openTitleDetailForSeriesGroup,
+                                onSelectSeries = { series ->
+                                    hapticEngine?.perform(LumaHapticEvent.WINDOW_OPEN, visualConfig)
+                                    viewModel.openTitleDetailForSeriesGroup(series)
+                                },
                             )
                         }
 
@@ -317,13 +362,13 @@ fun LibraryScreen(
                     if (visualConfig.bottomBarStyle == BottomBarStyle.DOCKED_BAR) {
                         DockedFrostedBottomBar(
                             selectedTab = state.selectedTab,
-                            onSelectTab = viewModel::selectTab,
+                            onSelectTab = selectTabWithHaptics,
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     } else {
                         FloatingLiquidBottomBar(
                             selectedTab = state.selectedTab,
-                            onSelectTab = viewModel::selectTab,
+                            onSelectTab = selectTabWithHaptics,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
@@ -428,38 +473,88 @@ private fun FloatingLiquidBottomBar(
             val selectedIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0)
 
             val isExtravagant = visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT
+            val isLiquidGlass = visualConfig.isLiquidGlassActive
+            val targetOffset = slotWidth * selectedIndex
             val indicatorOffset by animateDpAsState(
-                targetValue = slotWidth * selectedIndex,
+                targetValue = targetOffset,
                 animationSpec = LumaTransitions.dpSpec(
                     config = visualConfig,
-                    baseMs = 240,
-                    dampingRatio = if (isExtravagant) 0.65f else 0.76f,
-                    stiffness = if (isExtravagant) 380f else 430f,
+                    baseMs = if (isLiquidGlass) 260 else 240,
+                    dampingRatio = when {
+                        isLiquidGlass -> 0.62f
+                        isExtravagant -> 0.65f
+                        else -> 0.76f
+                    },
+                    stiffness = when {
+                        isLiquidGlass -> 360f
+                        isExtravagant -> 380f
+                        else -> 430f
+                    },
                 ),
                 label = "liquid_pill_offset",
             )
 
+            val travelFraction = if (isLiquidGlass &&
+                !visualConfig.reduceMotion &&
+                visualConfig.motionProfile != MotionProfile.INSTANT &&
+                slotWidth.value > 0f
+            ) {
+                (kotlin.math.abs((targetOffset - indicatorOffset).value) / slotWidth.value).coerceIn(0f, 1.5f)
+            } else {
+                0f
+            }
+            val lensStretchX = 1f + (travelFraction * (0.24f + visualConfig.liquidGlassIntensity * 0.14f)).coerceIn(0f, 0.42f)
+            val lensSquashY = 1f - (travelFraction * 0.10f).coerceIn(0f, 0.14f)
+
             val activeAccent = visualConfig.accentColor
+            val capsuleBorderBrush = if (isLiquidGlass) {
+                val intensityBoost = (0.38f + visualConfig.liquidGlassIntensity * 0.52f).coerceIn(0.35f, 0.92f)
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = intensityBoost),
+                        activeAccent.copy(alpha = (intensityBoost * 0.9f).coerceIn(0.25f, 0.85f)),
+                        visualConfig.secondaryAccentColor.copy(alpha = (intensityBoost * 0.75f).coerceIn(0.20f, 0.75f)),
+                        Color.White.copy(alpha = (intensityBoost * 0.65f).coerceIn(0.20f, 0.65f)),
+                    ),
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        activeAccent.copy(alpha = if (visualConfig.isLight) 0.40f else 0.48f),
+                        activeAccent.copy(alpha = if (visualConfig.isLight) 0.10f else 0.12f),
+                    ),
+                )
+            }
+
             // Sliding liquid glass capsule indicator
             Surface(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
                     .width(slotWidth)
                     .height(54.dp)
+                    .graphicsLayer {
+                        scaleX = lensStretchX
+                        scaleY = lensSquashY
+                    }
+                    .lumaDualChromaticBorder(cornerRadius = 24.dp, strokeWidth = 1.25.dp)
+                    .lumaAnamorphicAccentSweep(cornerRadius = 24.dp)
                     .lumaSpecularSheen(
                         accentColor = activeAccent,
                         cornerRadius = 24.dp,
+                        enabled = if (isLiquidGlass) true else null,
                     ),
                 shape = RoundedCornerShape(24.dp),
-                color = activeAccent.copy(alpha = if (visualConfig.isLight) 0.13f else 0.16f),
+                color = activeAccent.copy(
+                    alpha = when {
+                        isLiquidGlass && visualConfig.isLight -> 0.16f + visualConfig.liquidGlassIntensity * 0.08f
+                        isLiquidGlass -> 0.18f + visualConfig.liquidGlassIntensity * 0.10f
+                        visualConfig.isLight -> 0.13f
+                        else -> 0.16f
+                    },
+                ),
                 border = BorderStroke(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            activeAccent.copy(alpha = if (visualConfig.isLight) 0.40f else 0.48f),
-                            activeAccent.copy(alpha = if (visualConfig.isLight) 0.10f else 0.12f),
-                        ),
-                    ),
+                    width = if (isLiquidGlass) 1.25.dp else 1.dp,
+                    brush = capsuleBorderBrush,
                 ),
             ) {}
 
@@ -538,8 +633,14 @@ private fun LiquidPillItem(
     val interactionSource = remember { MutableInteractionSource() }
     val visualConfig = LocalLumaVisualConfig.current
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 0.98f,
-        animationSpec = LumaTransitions.floatSpec(visualConfig, baseMs = 200, dampingRatio = 0.68f),
+        targetValue = if (selected) {
+            if (visualConfig.isLiquidGlassActive) 1.18f else 1.12f
+        } else 0.98f,
+        animationSpec = LumaTransitions.floatSpec(
+            config = visualConfig,
+            baseMs = 200,
+            dampingRatio = if (visualConfig.isLiquidGlassActive) 0.56f else 0.68f,
+        ),
         label = "pill_icon_scale",
     )
     val activeAccent = visualConfig.accentColor
@@ -552,6 +653,11 @@ private fun LiquidPillItem(
     Column(
         modifier = modifier
             .height(54.dp)
+            .lumaLiquidTouchPulse(
+                interactionSource = interactionSource,
+                cornerRadius = 24.dp,
+            )
+            .lumaPrismaticTapRipple(cornerRadius = 24.dp)
             .clip(RoundedCornerShape(24.dp))
             .clickable(
                 interactionSource = interactionSource,

@@ -12,22 +12,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,22 +38,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AmbientEffectLevel
 import com.example.core.model.AnimationCurvePreset
 import com.example.core.model.AnimationSpeedPreset
 import com.example.core.model.AppBackdropMode
-import com.example.core.model.AppFontPreset
-import com.example.core.model.AppFontWeightPreset
 import com.example.core.model.AppThemePolarity
 import com.example.core.model.CardSelectionEffect
-import com.example.core.model.GlobalAccentPreset
+import com.example.core.model.HapticIntensityLevel
 import com.example.core.model.LoadingAnimationStyle
 import com.example.core.model.PageTransitionType
 import com.example.core.model.SettingRuleKey
 import com.example.core.model.TactileFeedbackMode
+import com.example.core.model.VisualThemePreset
 import com.example.core.model.WindowOpenStyle
-import com.example.ui.theme.DynamicColorEngine
+import com.example.ui.components.lumaPrismaticTapRipple
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 
 @Composable
 internal fun AppearanceSubpage(
@@ -64,7 +67,10 @@ internal fun AppearanceSubpage(
     val raw = resolved.raw
     val effective = resolved.effective
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val accent = visualConfig.accentColor
+
+    var hexPickerTarget by remember { mutableStateOf<HexPickerTarget?>(null) }
 
     SubpageHeader(title = "Apariencia y estilos", onBack = onBack)
 
@@ -89,7 +95,10 @@ internal fun AppearanceSubpage(
             options = AppThemePolarity.entries,
             selected = effective.themePolarity,
             labelOf = { it.label },
-            onSelect = viewModel::updateThemePolarity,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                viewModel.updateThemePolarity(it)
+            },
             tagPrefix = "theme_polarity",
         )
 
@@ -106,7 +115,10 @@ internal fun AppearanceSubpage(
                     modifier = Modifier
                         .width(126.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { viewModel.updateBackdropMode(mode) }
+                        .clickable {
+                            hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                            viewModel.updateBackdropMode(mode)
+                        }
                         .testTag("backdrop_mode_${mode.name.lowercase()}"),
                     shape = RoundedCornerShape(14.dp),
                     color = if (isSelected) accent.copy(alpha = 0.14f) else visualConfig.subtleSurfaceFill,
@@ -172,87 +184,50 @@ internal fun AppearanceSubpage(
             testTag = "slider_backdrop_intensity",
         )
 
-        Text("Color de acento principal", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
-        AccentColorRow(
-            selected = raw.accentPreset,
-            includeDynamic = true,
-            dynamicSeed = visualConfig.dynamicSeedColor,
-            isLight = visualConfig.isLight,
-            onSelect = viewModel::updateAccentPreset,
-            tagPrefix = "accent",
-        )
-
-        SettingSwitchRow(
-            title = "Paleta dual armónica",
-            subtitle = "Combina color principal en controles con un color secundario en reflejos y halos",
-            checked = effective.enableDualPalette,
+        AccentConfigurationBlock(
+            resolved = resolved,
             accent = accent,
-            onCheckedChange = viewModel::updateEnableDualPalette,
-            testTag = "switch_dual_palette",
+            onSelectPrimaryPreset = viewModel::updateAccentPreset,
+            onSelectSecondaryPreset = viewModel::updateSecondaryAccentPreset,
+            onToggleDualPalette = viewModel::updateEnableDualPalette,
+            onSelectHarmonyMode = viewModel::updateDynamicHarmonyMode,
+            onToggleDualAliveFlow = viewModel::updateEnableDualAliveFlow,
+            onOpenHexPicker = { target -> hexPickerTarget = target },
         )
-
-        if (effective.enableDualPalette) {
-            Text("Acento secundario (halos y reflejos)", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
-            AccentColorRow(
-                selected = raw.secondaryAccentPreset,
-                includeDynamic = false,
-                dynamicSeed = visualConfig.dynamicSeedColor,
-                isLight = visualConfig.isLight,
-                onSelect = viewModel::updateSecondaryAccentPreset,
-                tagPrefix = "secondary_accent",
-            )
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(visualConfig.buttonCornerRadiusDp.dp),
-            color = accent.copy(alpha = 0.10f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.24f)),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(accent, visualConfig.secondaryAccentColor)),
-                        ),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    val secLabel = if (effective.enableDualPalette) {
-                        " + ${raw.secondaryAccentPreset?.label ?: "Armónico"}"
-                    } else {
-                        " • Monocromo"
-                    }
-                    Text(
-                        text = "${raw.accentPreset.label}$secLabel",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = visualConfig.inkPrimary,
-                    )
-                    Text(
-                        text = raw.accentPreset.moodSubtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = visualConfig.inkSecondary,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = visualConfig.secondaryAccentColor,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
     }
 
     // 3. Material de Cristal y Halo Ambiental
     SettingsSectionCard(title = "Material de cristal y halo ambiental") {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = raw.activeVisualPreset == VisualThemePreset.LIQUID_GLASS,
+        ) {
+            SettingSliderRow(
+                label = "Intensidad del cristal líquido",
+                valueText = "${(effective.liquidGlassIntensity * 100).toInt()}%",
+                value = raw.liquidGlassIntensity,
+                range = 0f..1f,
+                accent = accent,
+                enabled = resolved.isEnabled(SettingRuleKey.LIQUID_GLASS_INTENSITY),
+                ruleReason = resolved.reason(SettingRuleKey.LIQUID_GLASS_INTENSITY),
+                onValueChange = viewModel::updateLiquidGlassIntensity,
+                testTag = "slider_liquid_glass_intensity",
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = raw.activeVisualPreset == VisualThemePreset.MATTE_MINIMAL,
+        ) {
+            SettingSliderRow(
+                label = "Intensidad del mate",
+                valueText = "${(effective.matteIntensity * 100).toInt()}%",
+                value = raw.matteIntensity,
+                range = 0f..1f,
+                accent = accent,
+                enabled = resolved.isEnabled(SettingRuleKey.MATTE_INTENSITY),
+                ruleReason = resolved.reason(SettingRuleKey.MATTE_INTENSITY),
+                onValueChange = viewModel::updateMatteIntensity,
+                testTag = "slider_matte_intensity",
+            )
+        }
         SettingSliderRow(
             label = "Opacidad de superficies",
             valueText = if (effective.glassCardOpacity >= 0.99f) "100% (Mate)" else "${(effective.glassCardOpacity * 100).toInt()}%",
@@ -300,12 +275,15 @@ internal fun AppearanceSubpage(
             onValueChange = viewModel::updateGlassShadowIntensity,
             testTag = "slider_glass_shadows",
         )
+        val isMattePreset = raw.activeVisualPreset == VisualThemePreset.MATTE_MINIMAL
         SettingSliderRow(
             label = "Reflejo especular",
             valueText = "${(effective.glassSpecularIntensity * 100).toInt()}%",
             value = raw.glassSpecularIntensity,
             range = 0f..1f,
             accent = accent,
+            enabled = !isMattePreset,
+            ruleReason = if (isMattePreset) "Sin reflejo especular en acabado cerámico Minimal Mate" else null,
             onValueChange = viewModel::updateGlassSpecularIntensity,
             testTag = "slider_specular_intensity",
         )
@@ -337,7 +315,10 @@ internal fun AppearanceSubpage(
             options = listOf(8, 12, 16, 20, 24),
             selected = raw.cardCornerRadiusDp,
             labelOf = { "$it dp" },
-            onSelect = viewModel::updateAllCornerRadiiPreset,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                viewModel.updateAllCornerRadiiPreset(it)
+            },
             tagPrefix = "corner_preset",
         )
         SettingSliderRow(
@@ -379,36 +360,19 @@ internal fun AppearanceSubpage(
     }
 
     // 5. Tipografía
-    SettingsSectionCard(title = "Tipografía") {
-        Text("Familia tipográfica", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
-        SegmentedOptionRow(
-            options = AppFontPreset.entries,
-            selected = raw.fontPreset,
-            labelOf = { it.label },
-            onSelect = viewModel::updateFontPreset,
-            tagPrefix = "font_preset",
-        )
-        Text("Grosor del texto", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
-        SegmentedOptionRow(
-            options = AppFontWeightPreset.entries,
-            selected = raw.fontWeightPreset,
-            labelOf = { it.label },
-            onSelect = viewModel::updateFontWeightPreset,
-            tagPrefix = "font_weight",
-        )
-        SettingSliderRow(
-            label = "Tamaño de texto",
-            valueText = "${(effective.uiTextScale * 100).toInt()}%",
-            value = raw.uiTextScale,
-            range = 0.85f..1.20f,
-            accent = accent,
-            onValueChange = viewModel::updateUiTextScale,
-            testTag = "slider_ui_text_scale",
-        )
-    }
+    TypographyCatalogSection(
+        selectedFont = raw.fontPreset,
+        selectedWeight = raw.fontWeightPreset,
+        rawTextScale = raw.uiTextScale,
+        effectiveTextScale = effective.uiTextScale,
+        accent = accent,
+        onSelectFont = viewModel::updateFontPreset,
+        onSelectWeight = viewModel::updateFontWeightPreset,
+        onChangeTextScale = viewModel::updateUiTextScale,
+    )
 
-    // 6. Animaciones y Transiciones Independientes
-    SettingsSectionCard(title = "Animaciones y transiciones") {
+    // 6. Animaciones, Vibrador Sincronizado y Efectos Especiales 2K+
+    SettingsSectionCard(title = "Animaciones, vibración y efectos 2K+") {
         SettingSwitchRow(
             title = "Reducir movimiento",
             subtitle = "Suaviza desplazamientos y pausa efectos ambientales continuos",
@@ -418,12 +382,34 @@ internal fun AppearanceSubpage(
             testTag = "switch_reduce_motion",
         )
 
+        Text("Efectos especiales de acento (2K+)", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
+        SegmentedOptionRow(
+            options = AccentSpecialEffectMode.entries,
+            selected = effective.accentSpecialEffectMode,
+            labelOf = { it.label },
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.ACCENT_APPLY, visualConfig)
+                viewModel.updateAccentSpecialEffectMode(it)
+            },
+            enabled = resolved.isEnabled(SettingRuleKey.ACCENT_SPECIAL_EFFECTS),
+            ruleReason = resolved.reason(SettingRuleKey.ACCENT_SPECIAL_EFFECTS),
+            tagPrefix = "accent_special_effect",
+        )
+        Text(
+            text = effective.accentSpecialEffectMode.subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = visualConfig.inkTertiary,
+        )
+
         Text("Velocidad", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
         SegmentedOptionRow(
             options = AnimationSpeedPreset.entries,
             selected = raw.animationSpeedPreset,
             labelOf = { "${it.label} (${it.durationMs}ms)" },
-            onSelect = viewModel::updateAnimationSpeedPreset,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.PAGE_TRANSITION, visualConfig)
+                viewModel.updateAnimationSpeedPreset(it)
+            },
             enabled = resolved.isEnabled(SettingRuleKey.ANIMATION_SPEED),
             ruleReason = resolved.reason(SettingRuleKey.ANIMATION_SPEED),
             tagPrefix = "anim_speed_preset",
@@ -434,7 +420,10 @@ internal fun AppearanceSubpage(
             options = PageTransitionType.entries,
             selected = effective.pageTransitionType,
             labelOf = { it.label },
-            onSelect = viewModel::updatePageTransitionType,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.PAGE_TRANSITION, visualConfig)
+                viewModel.updatePageTransitionType(it)
+            },
             tagPrefix = "page_transition",
         )
 
@@ -443,7 +432,10 @@ internal fun AppearanceSubpage(
             options = CardSelectionEffect.entries,
             selected = effective.cardSelectionEffect,
             labelOf = { it.label },
-            onSelect = viewModel::updateCardSelectionEffect,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                viewModel.updateCardSelectionEffect(it)
+            },
             tagPrefix = "card_selection_effect",
         )
 
@@ -452,7 +444,10 @@ internal fun AppearanceSubpage(
             options = AmbientEffectLevel.entries,
             selected = effective.ambientEffectLevel,
             labelOf = { it.label },
-            onSelect = viewModel::updateAmbientEffectLevel,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                viewModel.updateAmbientEffectLevel(it)
+            },
             tagPrefix = "ambient_effect_level",
         )
 
@@ -461,27 +456,75 @@ internal fun AppearanceSubpage(
             options = AnimationCurvePreset.entries,
             selected = raw.animationCurve,
             labelOf = { it.label },
-            onSelect = viewModel::updateAnimationCurve,
+            onSelect = { curve ->
+                val testConfig = visualConfig.copy(animationCurve = curve)
+                hapticEngine?.perform(LumaHapticEvent.PAGE_TRANSITION, testConfig)
+                viewModel.updateAnimationCurve(curve)
+            },
             enabled = resolved.isEnabled(SettingRuleKey.ANIMATION_CURVE),
             ruleReason = resolved.reason(SettingRuleKey.ANIMATION_CURVE),
             tagPrefix = "animation_curve",
         )
 
-        Text("Respuesta táctil", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
+        Text("Respuesta táctil y vibrador", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
         SegmentedOptionRow(
             options = TactileFeedbackMode.entries,
             selected = effective.tactileFeedbackMode,
             labelOf = { it.label },
-            onSelect = viewModel::updateTactileFeedbackMode,
+            onSelect = { mode ->
+                val testConfig = visualConfig.copy(tactileFeedbackMode = mode)
+                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, testConfig)
+                viewModel.updateTactileFeedbackMode(mode)
+            },
             tagPrefix = "tactile_feedback",
         )
+
+        Text("Intensidad del vibrador", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
+        SegmentedOptionRow(
+            options = HapticIntensityLevel.entries,
+            selected = effective.hapticIntensityLevel,
+            labelOf = { it.label },
+            onSelect = { level ->
+                val testConfig = visualConfig.copy(hapticIntensityLevel = level)
+                hapticEngine?.perform(LumaHapticEvent.ACCENT_APPLY, testConfig)
+                viewModel.updateHapticIntensityLevel(level)
+            },
+            enabled = resolved.isEnabled(SettingRuleKey.HAPTIC_INTENSITY),
+            ruleReason = resolved.reason(SettingRuleKey.HAPTIC_INTENSITY),
+            tagPrefix = "haptic_intensity",
+        )
+
+        OutlinedButton(
+            onClick = { hapticEngine?.perform(LumaHapticEvent.ACCENT_APPLY, visualConfig) },
+            border = BorderStroke(1.dp, visualConfig.secondaryAccentColor.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .sizeIn(minHeight = 48.dp)
+                .lumaPrismaticTapRipple(cornerRadius = visualConfig.buttonCornerRadiusDp.dp)
+                .testTag("test_synced_haptic_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Vibration,
+                contentDescription = null,
+                tint = visualConfig.secondaryAccentColor,
+                modifier = Modifier.sizeIn(maxWidth = 18.dp, maxHeight = 18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Probar vibración sincronizada (${raw.animationCurve.label})",
+                color = accent,
+            )
+        }
 
         Text("Animación de carga", style = MaterialTheme.typography.bodySmall, color = visualConfig.inkSecondary)
         SegmentedOptionRow(
             options = LoadingAnimationStyle.entries,
             selected = effective.loadingAnimationStyle,
             labelOf = { it.label },
-            onSelect = viewModel::updateLoadingAnimationStyle,
+            onSelect = {
+                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                viewModel.updateLoadingAnimationStyle(it)
+            },
             tagPrefix = "loading_anim_style",
         )
 
@@ -490,13 +533,20 @@ internal fun AppearanceSubpage(
             options = WindowOpenStyle.entries,
             selected = effective.windowOpenStyle,
             labelOf = { it.label },
-            onSelect = viewModel::updateWindowOpenStyle,
+            onSelect = { style ->
+                val testConfig = visualConfig.copy(windowOpenStyle = style)
+                hapticEngine?.perform(LumaHapticEvent.WINDOW_OPEN, testConfig)
+                viewModel.updateWindowOpenStyle(style)
+            },
             tagPrefix = "window_open_style",
         )
     }
 
     OutlinedButton(
-        onClick = viewModel::resetAppearanceToDefaults,
+        onClick = {
+            hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+            viewModel.resetAppearanceToDefaults()
+        },
         border = BorderStroke(1.dp, visualConfig.subtleBorderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -507,7 +557,7 @@ internal fun AppearanceSubpage(
             imageVector = Icons.Rounded.RestartAlt,
             contentDescription = null,
             tint = accent,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.sizeIn(maxWidth = 18.dp, maxHeight = 18.dp),
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
@@ -515,92 +565,31 @@ internal fun AppearanceSubpage(
             color = accent,
         )
     }
+
+    hexPickerTarget?.let { activeTarget ->
+        HexColorPickerSheet(
+            target = activeTarget,
+            initialHex = if (activeTarget == HexPickerTarget.PRIMARY) {
+                raw.customPrimaryAccentHex
+            } else {
+                raw.customSecondaryAccentHex
+            },
+            companionColor = if (activeTarget == HexPickerTarget.PRIMARY) {
+                visualConfig.secondaryAccentColor
+            } else {
+                accent
+            },
+            recentHexColors = raw.recentCustomHexColors,
+            onDismiss = { hexPickerTarget = null },
+            onApplyHex = { chosenHex ->
+                if (activeTarget == HexPickerTarget.PRIMARY) {
+                    viewModel.updateCustomPrimaryAccentHex(chosenHex)
+                } else {
+                    viewModel.updateCustomSecondaryAccentHex(chosenHex)
+                }
+                hexPickerTarget = null
+            },
+        )
+    }
 }
 
-@Composable
-private fun AccentColorRow(
-    selected: GlobalAccentPreset?,
-    includeDynamic: Boolean,
-    dynamicSeed: Color,
-    isLight: Boolean,
-    onSelect: (GlobalAccentPreset) -> Unit,
-    tagPrefix: String,
-) {
-    val visualConfig = LocalLumaVisualConfig.current
-    val items = if (includeDynamic) {
-        GlobalAccentPreset.entries
-    } else {
-        GlobalAccentPreset.entries.filter { it != GlobalAccentPreset.DYNAMIC_POSTER }
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        items.forEach { preset ->
-            val dualPair = DynamicColorEngine.resolveDualAccentPair(
-                preset = preset,
-                dynamicPosterAccent = dynamicSeed,
-                isLight = isLight,
-            )
-            val isSelected = selected == preset
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .sizeIn(minWidth = 60.dp, minHeight = 62.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (isSelected) dualPair.primary.copy(alpha = 0.12f) else Color.Transparent,
-                    )
-                    .clickable { onSelect(preset) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .testTag("${tagPrefix}_${preset.name.lowercase()}"),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (preset == GlobalAccentPreset.DYNAMIC_POSTER) {
-                                Brush.sweepGradient(
-                                    listOf(
-                                        dualPair.primary,
-                                        dualPair.secondaryGlow,
-                                        visualConfig.amberAccent,
-                                        dualPair.primary,
-                                    ),
-                                )
-                            } else {
-                                Brush.linearGradient(listOf(dualPair.primary, dualPair.secondaryGlow))
-                            },
-                        )
-                        .border(
-                            width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) visualConfig.inkPrimary else visualConfig.subtleBorderColor,
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = dualPair.onPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = preset.label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    ),
-                    color = if (isSelected) visualConfig.inkPrimary else visualConfig.inkSecondary,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}

@@ -3,9 +3,11 @@ package com.example.ui.library
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,10 +84,14 @@ import com.example.core.util.FormatUtils
 import com.example.ui.components.FloatingCircularBackButton
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
+import com.example.ui.components.lumaLiquidTouchPulse
+import com.example.ui.components.lumaPrismaticTapRipple
 import com.example.ui.components.lumaSpecularSheen
 import com.example.ui.components.lumaStaggeredEntrance
 import com.example.ui.theme.AbyssalObsidian
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -97,9 +103,14 @@ fun TitleDetailOverlay(
     onEditVideo: (VideoItem) -> Unit,
     onAutoIdentifyVideo: (VideoItem) -> Unit,
 ) {
-    BackHandler { onClose() }
-
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
+    val closeWithHaptics: () -> Unit = {
+        hapticEngine?.perform(LumaHapticEvent.WINDOW_CLOSE, visualConfig)
+        onClose()
+    }
+    BackHandler { closeWithHaptics() }
+
     val accent = visualConfig.accentColor
     val surfaceBg = visualConfig.canvasColor
     val primaryTarget = remember(title) { title.primaryPlayableVideo }
@@ -215,6 +226,7 @@ fun TitleDetailOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            val inlineBackInteraction = remember { MutableInteractionSource() }
                             FrostedGlassSurface(
                                 modifier = Modifier
                                     .size(48.dp)
@@ -223,7 +235,11 @@ fun TitleDetailOverlay(
                                         val s = 0.72f + 0.28f * inlineBackProgress
                                         scaleX = s
                                         scaleY = s
-                                    },
+                                    }
+                                    .lumaLiquidTouchPulse(
+                                        interactionSource = inlineBackInteraction,
+                                        cornerRadius = 24.dp,
+                                    ),
                                 shape = CircleShape,
                                 containerAlpha = if (visualConfig.isLight) 0.88f else 0.76f,
                             ) {
@@ -231,7 +247,12 @@ fun TitleDetailOverlay(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(CircleShape)
-                                        .clickable(enabled = !isScrolled, onClick = onClose)
+                                        .clickable(
+                                            interactionSource = inlineBackInteraction,
+                                            indication = LocalIndication.current,
+                                            enabled = !isScrolled,
+                                            onClick = closeWithHaptics,
+                                        )
                                         .testTag("detail_close_button"),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -336,18 +357,28 @@ fun TitleDetailOverlay(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val playInteraction = remember { MutableInteractionSource() }
                         Button(
-                            onClick = { onPlayVideo(primaryTarget.uri) },
+                            onClick = {
+                                hapticEngine?.perform(LumaHapticEvent.PRIMARY_ACTION, visualConfig)
+                                onPlayVideo(primaryTarget.uri)
+                            },
+                            interactionSource = playInteraction,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .lumaLiquidTouchPulse(
+                                    interactionSource = playInteraction,
+                                    cornerRadius = visualConfig.buttonCornerRadiusDp.dp,
+                                )
+                                .lumaPrismaticTapRipple(cornerRadius = visualConfig.buttonCornerRadiusDp.dp)
+                                .clip(RoundedCornerShape(visualConfig.buttonCornerRadiusDp.dp))
                                 .lumaSpecularSheen(
                                     accentColor = Color.White,
-                                    cornerRadius = 12.dp,
+                                    cornerRadius = visualConfig.buttonCornerRadiusDp.dp,
                                 )
                                 .testTag("detail_play_primary_button"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(visualConfig.buttonCornerRadiusDp.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent,
                                 contentColor = visualConfig.onAccentColor,
@@ -362,6 +393,11 @@ fun TitleDetailOverlay(
                         }
 
                         if (isResumable) {
+                            val barBrush = if (visualConfig.enableDualPalette) {
+                                Brush.horizontalGradient(listOf(accent, visualConfig.secondaryAccentColor))
+                            } else {
+                                Brush.horizontalGradient(listOf(accent, accent))
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -373,7 +409,7 @@ fun TitleDetailOverlay(
                                     modifier = Modifier
                                         .fillMaxWidth(primaryTarget.progressFraction)
                                         .height(3.dp)
-                                        .background(accent),
+                                        .background(barBrush),
                                 )
                             }
                         }
@@ -384,13 +420,23 @@ fun TitleDetailOverlay(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        val editInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
-                            onClick = { onEditVideo(primaryTarget) },
+                            onClick = {
+                                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                                onEditVideo(primaryTarget)
+                            },
+                            interactionSource = editInteraction,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .lumaLiquidTouchPulse(
+                                    interactionSource = editInteraction,
+                                    cornerRadius = visualConfig.buttonCornerRadiusDp.dp,
+                                )
+                                .lumaPrismaticTapRipple(cornerRadius = visualConfig.buttonCornerRadiusDp.dp)
                                 .testTag("detail_secondary_edit_button"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(visualConfig.buttonCornerRadiusDp.dp),
                             border = BorderStroke(1.dp, visualConfig.subtleBorderColor),
                         ) {
                             LumaEnhancedIcon(Icons.Rounded.Edit, contentDescription = null, tint = visualConfig.inkPrimary, modifier = Modifier.size(16.dp))
@@ -398,13 +444,23 @@ fun TitleDetailOverlay(
                             Text("Editar ficha", color = visualConfig.inkPrimary, maxLines = 1)
                         }
 
+                        val identifyInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
-                            onClick = { onAutoIdentifyVideo(primaryTarget) },
+                            onClick = {
+                                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                                onAutoIdentifyVideo(primaryTarget)
+                            },
+                            interactionSource = identifyInteraction,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .lumaLiquidTouchPulse(
+                                    interactionSource = identifyInteraction,
+                                    cornerRadius = visualConfig.buttonCornerRadiusDp.dp,
+                                )
+                                .lumaPrismaticTapRipple(cornerRadius = visualConfig.buttonCornerRadiusDp.dp)
                                 .testTag("detail_auto_identify_button"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(visualConfig.buttonCornerRadiusDp.dp),
                             border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
                         ) {
                             LumaEnhancedIcon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
@@ -549,11 +605,23 @@ fun TitleDetailOverlay(
                         ) {
                             availableSeasons.forEach { season ->
                                 val selected = season == selectedSeason
+                                val pillInteraction = remember { MutableInteractionSource() }
                                 Surface(
                                     modifier = Modifier
                                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .lumaLiquidTouchPulse(
+                                            interactionSource = pillInteraction,
+                                            accentColor = accent,
+                                            cornerRadius = 10.dp,
+                                        )
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { selectedSeason = season }
+                                        .clickable(
+                                            interactionSource = pillInteraction,
+                                            indication = LocalIndication.current,
+                                        ) {
+                                            hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                                            selectedSeason = season
+                                        }
                                         .testTag("detail_season_pill_$season"),
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (selected) accent else visualConfig.subtleSurfaceFill,
@@ -600,7 +668,7 @@ fun TitleDetailOverlay(
         ) {
             FloatingCircularBackButton(
                 visible = isScrolled,
-                onClick = onClose,
+                onClick = closeWithHaptics,
                 contentDescription = stringResource(R.string.cd_back),
                 testTag = "detail_floating_back_button",
                 modifier = Modifier
@@ -621,6 +689,7 @@ private fun NetflixEpisodeRow(
     onEdit: () -> Unit,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val accent = visualConfig.accentColor
     val epNumber = episode.episodeNumber ?: (index + 1)
     val cleanEpTitle = remember(episode.title, seriesDisplayTitle) {
@@ -631,7 +700,11 @@ private fun NetflixEpisodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .lumaStaggeredEntrance(index)
-            .clickable(onClick = onPlay)
+            .lumaPrismaticTapRipple(cornerRadius = 12.dp)
+            .clickable {
+                hapticEngine?.perform(LumaHapticEvent.PRIMARY_ACTION, visualConfig)
+                onPlay()
+            }
             .padding(horizontal = 20.dp, vertical = 10.dp)
             .testTag("detail_episode_row"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -676,6 +749,11 @@ private fun NetflixEpisodeRow(
                 }
 
                 if (episode.progressFraction > 0.01f) {
+                    val barBrush = if (visualConfig.enableDualPalette) {
+                        Brush.horizontalGradient(listOf(accent, visualConfig.secondaryAccentColor))
+                    } else {
+                        Brush.horizontalGradient(listOf(accent, accent))
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -687,7 +765,7 @@ private fun NetflixEpisodeRow(
                             modifier = Modifier
                                 .fillMaxWidth(episode.progressFraction)
                                 .height(3.dp)
-                                .background(accent),
+                                .background(barBrush),
                         )
                     }
                 }

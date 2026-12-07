@@ -12,11 +12,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -25,6 +27,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
+import androidx.palette.graphics.Palette
+import com.example.core.model.GlobalAccentPreset
 import com.example.core.model.RefreshRatePolicy
 import com.example.core.model.ResolvedPlayerSettings
 import com.example.sandbox.pip.PipActions
@@ -33,6 +37,10 @@ import com.example.core.util.UriSecurityValidator
 import com.example.ui.navigation.LumaCineNavHost
 import com.example.ui.theme.DynamicColorEngine
 import com.example.ui.theme.LumaCineTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
 
@@ -91,8 +99,36 @@ class MainActivity : ComponentActivity() {
                 initialValue = emptyList(),
             )
 
-            val dynamicPosterAccent = remember(videos) {
-                DynamicColorEngine.resolveActiveTitleSeedColor(videos = videos)
+            var focusedPosterAccentArgb by remember { mutableStateOf<Long?>(null) }
+            var focusedPosterThumbnailPath by remember { mutableStateOf<String?>(null) }
+
+            val dynamicPosterAccent = remember(videos, focusedPosterAccentArgb) {
+                DynamicColorEngine.resolveActiveTitleSeedColor(
+                    videos = videos,
+                    focusedAccentArgb = focusedPosterAccentArgb,
+                )
+            }
+
+            val usesPosterExtraction = effectiveSettings.accentPreset == GlobalAccentPreset.DYNAMIC_POSTER ||
+                effectiveSettings.secondaryAccentPreset == GlobalAccentPreset.DYNAMIC_POSTER
+            val candidateThumbPath = remember(focusedPosterThumbnailPath, videos) {
+                focusedPosterThumbnailPath
+                    ?: videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.thumbnailPath
+                    ?: videos.firstOrNull { !it.thumbnailPath.isNullOrBlank() }?.thumbnailPath
+            }
+            val dynamicSecondaryAccent by produceState<Color?>(
+                initialValue = null,
+                key1 = candidateThumbPath,
+                key2 = dynamicPosterAccent,
+                key3 = usesPosterExtraction,
+            ) {
+                value = if (!usesPosterExtraction || candidateThumbPath.isNullOrBlank()) {
+                    null
+                } else {
+                    withContext(Dispatchers.IO) {
+                        extractDistinctSecondarySwatch(candidateThumbPath, dynamicPosterAccent)
+                    }
+                }
             }
 
             LaunchedEffect(effectiveSettings.seekStepSeconds, effectiveSettings.autoEnterPipOnLeave) {
@@ -154,6 +190,7 @@ class MainActivity : ComponentActivity() {
             LumaCineTheme(
                 settings = resolved.raw,
                 dynamicPosterAccent = dynamicPosterAccent,
+                dynamicSecondaryAccent = dynamicSecondaryAccent,
                 resolvedOverride = resolved,
             ) {
                 LumaCineNavHost(
@@ -164,6 +201,10 @@ class MainActivity : ComponentActivity() {
                     externalVideoUri = externalVideoUri,
                     onExternalVideoConsumed = { externalVideoUri = null },
                     onPlayerActiveChanged = { active -> isPlayerRouteActive = active },
+                    onFocusedPosterChanged = { accentArgb, thumbPath ->
+                        focusedPosterAccentArgb = accentArgb
+                        focusedPosterThumbnailPath = thumbPath
+                    },
                 )
             }
         }
@@ -210,5 +251,36 @@ class MainActivity : ComponentActivity() {
             }
             window.attributes = lp
         }
+    }
+}
+
+private fun extractDistinctSecondarySwatch(
+    thumbnailPath: String,
+    primaryColor: Color,
+): Color? {
+    val file = File(thumbnailPath)
+    if (!file.exists() || !file.canRead()) return null
+    val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+    val bitmap = runCatching { BitmapFactory.decodeFile(file.absolutePath, options) }.getOrNull()
+        ?: return null
+    return try {
+        val palette = Palette.from(bitmap).maximumColorCount(12).generate()
+        val (primaryHue, _, _) = DynamicColorEngine.rgbToHsv(primaryColor)
+        val candidates = listOfNotNull(
+            palette.vibrantSwatch,
+            palette.lightVibrantSwatch,
+            palette.darkVibrantSwatch,
+            palette.mutedSwatch,
+            palette.lightMutedSwatch,
+        )
+        val distinct = candidates.firstOrNull { swatch ->
+            val candidateColor = Color(swatch.rgb)
+            val (h, s, _) = DynamicColorEngine.rgbToHsv(candidateColor)
+            val hueDiff = abs(h - primaryHue).let { if (it > 180f) 360f - it else it }
+            s >= 0.22f && hueDiff >= 28f
+        }
+        distinct?.let { Color(it.rgb) }
+    } finally {
+        bitmap.recycle()
     }
 }

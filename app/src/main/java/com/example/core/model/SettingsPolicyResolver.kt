@@ -5,9 +5,14 @@ import androidx.compose.runtime.Immutable
 enum class SettingRuleKey {
     GLASS_BLUR,
     AMBIENT_GLOW,
+    LIQUID_GLASS_INTENSITY,
+    MATTE_INTENSITY,
     TRANSITION_STYLE,
     ANIMATION_CURVE,
     ANIMATION_SPEED,
+    ACCENT_SPECIAL_EFFECTS,
+    DUAL_ALIVE_FLOW,
+    HAPTIC_INTENSITY,
     RENDER_QUALITY_PROFILE,
     MAX_RENDER_MODE,
     AUTO_THERMAL,
@@ -204,6 +209,18 @@ object SettingsPolicyResolver {
                         motionProfile = if (raw.motionProfile == MotionProfile.INSTANT) MotionProfile.INSTANT else MotionProfile.REDUCED,
                         refreshRatePolicy = RefreshRatePolicy.BATTERY_60HZ,
                         resourcePowerMode = ResourcePowerMode.BATTERY_SAVER,
+                        enableDualAliveFlow = false,
+                        accentSpecialEffectMode = AccentSpecialEffectMode.NONE,
+                    )
+                    notices[SettingRuleKey.ACCENT_SPECIAL_EFFECTS] = SettingRuleNotice(
+                        isEnabled = false,
+                        isOverrideActive = raw.accentSpecialEffectMode != AccentSpecialEffectMode.NONE,
+                        reason = "Desactivado en calidad Baja para proteger GPU y batería",
+                    )
+                    notices[SettingRuleKey.DUAL_ALIVE_FLOW] = SettingRuleNotice(
+                        isEnabled = false,
+                        isOverrideActive = raw.enableDualAliveFlow,
+                        reason = "Pausado en calidad Baja",
                     )
                 }
 
@@ -286,6 +303,65 @@ object SettingsPolicyResolver {
                     reason = "Atenuado al ${(cappedGlow * 100).toInt()}% por Ahorro / Perfil Bajo",
                 )
             }
+            if (effective.enableDualAliveFlow) {
+                effective = effective.copy(enableDualAliveFlow = false)
+                notices[SettingRuleKey.DUAL_ALIVE_FLOW] = SettingRuleNotice(
+                    isEnabled = false,
+                    isOverrideActive = true,
+                    reason = "Pausado automáticamente en modo Ahorro de Batería",
+                )
+            }
+            if (effective.accentSpecialEffectMode == AccentSpecialEffectMode.FULL_SUITE_2K) {
+                effective = effective.copy(accentSpecialEffectMode = AccentSpecialEffectMode.PRISMATIC_RIPPLE)
+                notices[SettingRuleKey.ACCENT_SPECIAL_EFFECTS] = SettingRuleNotice(
+                    isEnabled = true,
+                    isOverrideActive = true,
+                    reason = "Suite 2K+ simplificada a Onda Prismática en Ahorro de Batería",
+                )
+            }
+        }
+
+        // 1b. Preset material policies: Ceramic Matte & Liquid Glass
+        if (effective.activeVisualPreset == VisualThemePreset.MATTE_MINIMAL) {
+            effective = effective.copy(
+                glassBlurDp = 0,
+                glassBlurIntensity = 0f,
+                showGlassSpecularHighlight = false,
+                glassSpecularIntensity = 0f,
+                ambientGlowIntensity = 0f,
+            )
+            if (!notices.containsKey(SettingRuleKey.GLASS_BLUR)) {
+                notices[SettingRuleKey.GLASS_BLUR] = SettingRuleNotice(
+                    isEnabled = false,
+                    isOverrideActive = raw.glassBlurDp > 0,
+                    reason = "Desactivado en Minimal Mate para conservar acabado cerámico opaco",
+                )
+            }
+            if (!notices.containsKey(SettingRuleKey.AMBIENT_GLOW)) {
+                notices[SettingRuleKey.AMBIENT_GLOW] = SettingRuleNotice(
+                    isEnabled = false,
+                    isOverrideActive = raw.ambientGlowIntensity > 0f,
+                    reason = "Acabado cerámico mate sin reflejos vítreos ni halos luminosos",
+                )
+            }
+        } else if (effective.activeVisualPreset == VisualThemePreset.LIQUID_GLASS) {
+            if (effective.backdropMode == AppBackdropMode.AMOLED_PURE && !effective.haloOnlyOnSelected) {
+                val cappedLiquid = minOf(effective.liquidGlassIntensity, 0.55f)
+                effective = effective.copy(liquidGlassIntensity = cappedLiquid)
+                notices[SettingRuleKey.LIQUID_GLASS_INTENSITY] = SettingRuleNotice(
+                    isEnabled = true,
+                    isOverrideActive = cappedLiquid < raw.liquidGlassIntensity,
+                    reason = "Lente prismática moderada en LED Puro para conservar negro OLED",
+                )
+            } else if (effective.resourcePowerMode == ResourcePowerMode.BATTERY_SAVER && !raw.enableMaxRenderMode) {
+                val cappedLiquid = minOf(effective.liquidGlassIntensity, 0.60f)
+                effective = effective.copy(liquidGlassIntensity = cappedLiquid)
+                notices[SettingRuleKey.LIQUID_GLASS_INTENSITY] = SettingRuleNotice(
+                    isEnabled = true,
+                    isOverrideActive = cappedLiquid < raw.liquidGlassIntensity,
+                    reason = "Intensidad líquida limitada al 60% por Ahorro / Perfil Bajo",
+                )
+            }
         }
 
         // 2. MotionProfile, reduceMotion & System Reduce-Animations Accessibility invariance
@@ -358,6 +434,39 @@ object SettingsPolicyResolver {
 
                 MotionProfile.FLUID_120HZ -> Unit
             }
+        }
+
+        // 2b. Sync dual alive flow & 2K special effects with motion/reduceMotion/instant + haptic intensity gate
+        if (effective.reduceMotion || effective.motionProfile == MotionProfile.INSTANT) {
+            effective = effective.copy(
+                enableDualAliveFlow = false,
+                accentSpecialEffectMode = AccentSpecialEffectMode.NONE,
+            )
+            val motionOffMsg = "Pausado automáticamente en modo Instantáneo o Reducir movimiento"
+            if (!notices.containsKey(SettingRuleKey.DUAL_ALIVE_FLOW)) {
+                notices[SettingRuleKey.DUAL_ALIVE_FLOW] = SettingRuleNotice(
+                    isEnabled = false,
+                    isOverrideActive = raw.enableDualAliveFlow,
+                    reason = motionOffMsg,
+                )
+            }
+            if (!notices.containsKey(SettingRuleKey.ACCENT_SPECIAL_EFFECTS)) {
+                notices[SettingRuleKey.ACCENT_SPECIAL_EFFECTS] = SettingRuleNotice(
+                    isEnabled = false,
+                    isOverrideActive = raw.accentSpecialEffectMode != AccentSpecialEffectMode.NONE,
+                    reason = motionOffMsg,
+                )
+            }
+        }
+
+        if (effective.tactileFeedbackMode == TactileFeedbackMode.OFF ||
+            effective.tactileFeedbackMode == TactileFeedbackMode.VISUAL
+        ) {
+            notices[SettingRuleKey.HAPTIC_INTENSITY] = SettingRuleNotice(
+                isEnabled = false,
+                isOverrideActive = false,
+                reason = "Selecciona «Vibración» o «Sincronizado» para calibrar el vibrador",
+            )
         }
 
         // 3. ResourcePowerMode.BATTERY_SAVER vs RefreshRate, FrameRateMatch, BufferProfile & Thumbs Pause

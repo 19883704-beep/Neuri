@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AiMetadataMode
 import com.example.core.model.AmbientEffectLevel
 import com.example.core.model.AnimationCurvePreset
@@ -26,9 +27,11 @@ import com.example.core.model.CardDensityMode
 import com.example.core.model.CardSelectionEffect
 import com.example.core.model.DecoderPreference
 import com.example.core.model.DeviceLiveTelemetry
+import com.example.core.model.DynamicColorHarmonyMode
 import com.example.core.model.FrameRateMatchMode
 import com.example.core.model.GeminiFreeModel
 import com.example.core.model.GlobalAccentPreset
+import com.example.core.model.HapticIntensityLevel
 import com.example.core.model.HeroBannerStyle
 import com.example.core.model.LoadingAnimationStyle
 import com.example.core.model.MetadataLanguagePreference
@@ -74,6 +77,12 @@ class PreferencesDataStore(private val context: Context) {
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
         val ENABLE_DUAL_PALETTE = booleanPreferencesKey("enable_dual_palette")
         val SECONDARY_ACCENT_PRESET = stringPreferencesKey("secondary_accent_preset")
+        val CUSTOM_PRIMARY_HEX = stringPreferencesKey("custom_primary_accent_hex")
+        val CUSTOM_SECONDARY_HEX = stringPreferencesKey("custom_secondary_accent_hex")
+        val RECENT_CUSTOM_HEX = stringPreferencesKey("recent_custom_hex_colors")
+        val DYNAMIC_HARMONY_MODE = stringPreferencesKey("dynamic_harmony_mode")
+        val ENABLE_DUAL_ALIVE_FLOW = booleanPreferencesKey("enable_dual_alive_flow")
+        val ACCENT_SPECIAL_EFFECT_MODE = stringPreferencesKey("accent_special_effect_mode")
 
         val GLASS_CARD_OPACITY = floatPreferencesKey("glass_card_opacity")
         val GLASS_BLUR_DP = intPreferencesKey("glass_blur_dp")
@@ -85,6 +94,8 @@ class PreferencesDataStore(private val context: Context) {
         val GLASS_SHADOW_INTENSITY = floatPreferencesKey("glass_shadow_intensity")
         val AMBIENT_GLOW_INTENSITY = floatPreferencesKey("ambient_glow_intensity")
         val HALO_ONLY_ON_SELECTED = booleanPreferencesKey("halo_only_on_selected")
+        val LIQUID_GLASS_INTENSITY = floatPreferencesKey("liquid_glass_intensity")
+        val MATTE_INTENSITY = floatPreferencesKey("matte_intensity")
 
         val POSTER_RADIUS = intPreferencesKey("poster_corner_radius_dp")
         val CARD_CORNER_RADIUS_DP = intPreferencesKey("card_corner_radius_dp")
@@ -106,6 +117,7 @@ class PreferencesDataStore(private val context: Context) {
         val CARD_SELECTION_EFFECT = stringPreferencesKey("card_selection_effect")
         val AMBIENT_EFFECT_LEVEL = stringPreferencesKey("ambient_effect_level")
         val TACTILE_FEEDBACK_MODE = stringPreferencesKey("tactile_feedback_mode")
+        val HAPTIC_INTENSITY_LEVEL = stringPreferencesKey("haptic_intensity_level")
         val LOADING_ANIMATION_STYLE = stringPreferencesKey("loading_animation_style")
         val WINDOW_OPEN_STYLE = stringPreferencesKey("window_open_style")
 
@@ -215,9 +227,23 @@ class PreferencesDataStore(private val context: Context) {
                 backdropIntensity = (prefs[Keys.BACKDROP_INTENSITY] ?: 0.68f).coerceIn(0f, 1f),
                 accentPreset = enumOrDefault(prefs[Keys.ACCENT_PRESET], GlobalAccentPreset.GLACIAL_CYAN),
                 enableDualPalette = prefs[Keys.ENABLE_DUAL_PALETTE] ?: true,
-                secondaryAccentPreset = prefs[Keys.SECONDARY_ACCENT_PRESET]?.let {
-                    enumOrNull<GlobalAccentPreset>(it)
-                } ?: GlobalAccentPreset.ELECTRIC_VIOLET,
+                secondaryAccentPreset = when (val rawSec = prefs[Keys.SECONDARY_ACCENT_PRESET]) {
+                    "AUTO_HARMONIC" -> null
+                    null -> GlobalAccentPreset.ELECTRIC_VIOLET
+                    else -> enumOrNull<GlobalAccentPreset>(rawSec) ?: GlobalAccentPreset.ELECTRIC_VIOLET
+                },
+                customPrimaryAccentHex = sanitizeHexString(prefs[Keys.CUSTOM_PRIMARY_HEX], "#35C5F4"),
+                customSecondaryAccentHex = sanitizeHexString(prefs[Keys.CUSTOM_SECONDARY_HEX], "#A855F7"),
+                recentCustomHexColors = parseRecentHexList(prefs[Keys.RECENT_CUSTOM_HEX]),
+                dynamicHarmonyMode = enumOrDefault(
+                    prefs[Keys.DYNAMIC_HARMONY_MODE],
+                    DynamicColorHarmonyMode.SPLIT_COMPLEMENTARY,
+                ),
+                enableDualAliveFlow = prefs[Keys.ENABLE_DUAL_ALIVE_FLOW] ?: true,
+                accentSpecialEffectMode = enumOrDefault(
+                    prefs[Keys.ACCENT_SPECIAL_EFFECT_MODE],
+                    AccentSpecialEffectMode.FULL_SUITE_2K,
+                ),
 
                 glassCardOpacity = cardOpacity,
                 glassBlurDp = blurDp,
@@ -229,6 +255,8 @@ class PreferencesDataStore(private val context: Context) {
                 glassShadowIntensity = (prefs[Keys.GLASS_SHADOW_INTENSITY] ?: 0.40f).coerceIn(0f, 1f),
                 ambientGlowIntensity = (prefs[Keys.AMBIENT_GLOW_INTENSITY] ?: 0.45f).coerceIn(0f, 1.4f),
                 haloOnlyOnSelected = prefs[Keys.HALO_ONLY_ON_SELECTED] ?: false,
+                liquidGlassIntensity = (prefs[Keys.LIQUID_GLASS_INTENSITY] ?: 0.78f).coerceIn(0f, 1f),
+                matteIntensity = (prefs[Keys.MATTE_INTENSITY] ?: 0.68f).coerceIn(0f, 1f),
 
                 posterCornerRadiusDp = prefs[Keys.POSTER_RADIUS] ?: cardRadius,
                 cardCornerRadiusDp = cardRadius,
@@ -249,7 +277,8 @@ class PreferencesDataStore(private val context: Context) {
                 animationCurve = migrateAnimationCurve(prefs[Keys.ANIMATION_CURVE]),
                 cardSelectionEffect = enumOrDefault(prefs[Keys.CARD_SELECTION_EFFECT], CardSelectionEffect.GLOW_BORDER),
                 ambientEffectLevel = enumOrDefault(prefs[Keys.AMBIENT_EFFECT_LEVEL], AmbientEffectLevel.SUBTLE),
-                tactileFeedbackMode = enumOrDefault(prefs[Keys.TACTILE_FEEDBACK_MODE], TactileFeedbackMode.VISUAL),
+                tactileFeedbackMode = enumOrDefault(prefs[Keys.TACTILE_FEEDBACK_MODE], TactileFeedbackMode.SYNCED),
+                hapticIntensityLevel = enumOrDefault(prefs[Keys.HAPTIC_INTENSITY_LEVEL], HapticIntensityLevel.BALANCED),
                 loadingAnimationStyle = enumOrDefault(prefs[Keys.LOADING_ANIMATION_STYLE], LoadingAnimationStyle.CIRCULAR),
                 windowOpenStyle = enumOrDefault(prefs[Keys.WINDOW_OPEN_STYLE], WindowOpenStyle.SLIDE),
 
@@ -403,11 +432,46 @@ class PreferencesDataStore(private val context: Context) {
     suspend fun updateSecondaryAccentPreset(preset: GlobalAccentPreset?) {
         context.lumaPrefsDataStore.edit { prefs ->
             if (preset == null) {
-                prefs.remove(Keys.SECONDARY_ACCENT_PRESET)
+                prefs[Keys.SECONDARY_ACCENT_PRESET] = "AUTO_HARMONIC"
             } else {
                 prefs[Keys.SECONDARY_ACCENT_PRESET] = preset.name
             }
         }
+    }
+
+    suspend fun updateCustomPrimaryAccentHex(hex: String) {
+        val clean = sanitizeHexString(hex, "#35C5F4")
+        context.lumaPrefsDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_PRIMARY_HEX] = clean
+            prefs[Keys.ACCENT_PRESET] = GlobalAccentPreset.CUSTOM_HEX.name
+            val currentRecent = parseRecentHexList(prefs[Keys.RECENT_CUSTOM_HEX])
+            val updatedRecent = (listOf(clean) + currentRecent.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+            prefs[Keys.RECENT_CUSTOM_HEX] = updatedRecent.joinToString(",")
+        }
+    }
+
+    suspend fun updateCustomSecondaryAccentHex(hex: String) {
+        val clean = sanitizeHexString(hex, "#A855F7")
+        context.lumaPrefsDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_SECONDARY_HEX] = clean
+            prefs[Keys.SECONDARY_ACCENT_PRESET] = GlobalAccentPreset.CUSTOM_HEX.name
+            prefs[Keys.ENABLE_DUAL_PALETTE] = true
+            val currentRecent = parseRecentHexList(prefs[Keys.RECENT_CUSTOM_HEX])
+            val updatedRecent = (listOf(clean) + currentRecent.filterNot { it.equals(clean, ignoreCase = true) }).take(8)
+            prefs[Keys.RECENT_CUSTOM_HEX] = updatedRecent.joinToString(",")
+        }
+    }
+
+    suspend fun updateDynamicHarmonyMode(mode: DynamicColorHarmonyMode) {
+        context.lumaPrefsDataStore.edit { it[Keys.DYNAMIC_HARMONY_MODE] = mode.name }
+    }
+
+    suspend fun updateEnableDualAliveFlow(enabled: Boolean) {
+        context.lumaPrefsDataStore.edit { it[Keys.ENABLE_DUAL_ALIVE_FLOW] = enabled }
+    }
+
+    suspend fun updateAccentSpecialEffectMode(mode: AccentSpecialEffectMode) {
+        context.lumaPrefsDataStore.edit { it[Keys.ACCENT_SPECIAL_EFFECT_MODE] = mode.name }
     }
 
     // --- Material & Halos ---
@@ -464,6 +528,14 @@ class PreferencesDataStore(private val context: Context) {
 
     suspend fun updateHaloOnlyOnSelected(onlySelected: Boolean) {
         context.lumaPrefsDataStore.edit { it[Keys.HALO_ONLY_ON_SELECTED] = onlySelected }
+    }
+
+    suspend fun updateLiquidGlassIntensity(intensity: Float) {
+        context.lumaPrefsDataStore.edit { it[Keys.LIQUID_GLASS_INTENSITY] = intensity.coerceIn(0f, 1f) }
+    }
+
+    suspend fun updateMatteIntensity(intensity: Float) {
+        context.lumaPrefsDataStore.edit { it[Keys.MATTE_INTENSITY] = intensity.coerceIn(0f, 1f) }
     }
 
     // --- Curvature & Geometry ---
@@ -574,6 +646,10 @@ class PreferencesDataStore(private val context: Context) {
         context.lumaPrefsDataStore.edit { it[Keys.TACTILE_FEEDBACK_MODE] = mode.name }
     }
 
+    suspend fun updateHapticIntensityLevel(level: HapticIntensityLevel) {
+        context.lumaPrefsDataStore.edit { it[Keys.HAPTIC_INTENSITY_LEVEL] = level.name }
+    }
+
     suspend fun updateLoadingAnimationStyle(style: LoadingAnimationStyle) {
         context.lumaPrefsDataStore.edit { it[Keys.LOADING_ANIMATION_STYLE] = style.name }
     }
@@ -592,8 +668,20 @@ class PreferencesDataStore(private val context: Context) {
             prefs[Keys.ACTIVE_VISUAL_PRESET] = preset.name
 
             if (!lockPolarity) {
-                prefs[Keys.THEME_POLARITY] = preset.themePolarity.name
-                prefs[Keys.BACKDROP_MODE] = preset.backdropMode.name
+                if (preset.adaptivePolarity) {
+                    val currentBackdrop = migrateBackdropMode(prefs[Keys.BACKDROP_MODE])
+                    val inferredPolarity = if (currentBackdrop.isLight) AppThemePolarity.LIGHT else AppThemePolarity.DARK
+                    val activePolarity = enumOrDefault(prefs[Keys.THEME_POLARITY], inferredPolarity)
+                    prefs[Keys.THEME_POLARITY] = activePolarity.name
+                    prefs[Keys.BACKDROP_MODE] = if (activePolarity.isLight) {
+                        AppBackdropMode.CRYSTAL_MIST.name
+                    } else {
+                        AppBackdropMode.DYNAMIC_OBSIDIAN.name
+                    }
+                } else {
+                    prefs[Keys.THEME_POLARITY] = preset.themePolarity.name
+                    prefs[Keys.BACKDROP_MODE] = preset.backdropMode.name
+                }
             }
 
             if (!lockAccent) {
@@ -997,6 +1085,12 @@ class PreferencesDataStore(private val context: Context) {
             prefs.remove(Keys.ACCENT_PRESET)
             prefs.remove(Keys.ENABLE_DUAL_PALETTE)
             prefs.remove(Keys.SECONDARY_ACCENT_PRESET)
+            prefs.remove(Keys.CUSTOM_PRIMARY_HEX)
+            prefs.remove(Keys.CUSTOM_SECONDARY_HEX)
+            prefs.remove(Keys.RECENT_CUSTOM_HEX)
+            prefs.remove(Keys.DYNAMIC_HARMONY_MODE)
+            prefs.remove(Keys.ENABLE_DUAL_ALIVE_FLOW)
+            prefs.remove(Keys.ACCENT_SPECIAL_EFFECT_MODE)
             prefs.remove(Keys.GLASS_CARD_OPACITY)
             prefs.remove(Keys.GLASS_BLUR_DP)
             prefs.remove(Keys.GLASS_BLUR)
@@ -1007,6 +1101,8 @@ class PreferencesDataStore(private val context: Context) {
             prefs.remove(Keys.GLASS_SHADOW_INTENSITY)
             prefs.remove(Keys.AMBIENT_GLOW_INTENSITY)
             prefs.remove(Keys.HALO_ONLY_ON_SELECTED)
+            prefs.remove(Keys.LIQUID_GLASS_INTENSITY)
+            prefs.remove(Keys.MATTE_INTENSITY)
             prefs.remove(Keys.POSTER_RADIUS)
             prefs.remove(Keys.CARD_CORNER_RADIUS_DP)
             prefs.remove(Keys.BUTTON_CORNER_RADIUS_DP)
@@ -1025,6 +1121,7 @@ class PreferencesDataStore(private val context: Context) {
             prefs.remove(Keys.CARD_SELECTION_EFFECT)
             prefs.remove(Keys.AMBIENT_EFFECT_LEVEL)
             prefs.remove(Keys.TACTILE_FEEDBACK_MODE)
+            prefs.remove(Keys.HAPTIC_INTENSITY_LEVEL)
             prefs.remove(Keys.LOADING_ANIMATION_STYLE)
             prefs.remove(Keys.WINDOW_OPEN_STYLE)
         }
@@ -1066,11 +1163,13 @@ class PreferencesDataStore(private val context: Context) {
         specular: Boolean,
     ): VisualThemePreset {
         return when (raw) {
-            "CRYSTAL_LIQUID" -> VisualThemePreset.ARCTIC_CRYSTAL
+            "CRYSTAL_LIQUID" -> VisualThemePreset.LIQUID_GLASS
             "CINEMA_NOIR" -> VisualThemePreset.CINE_NOIR
             "FROST_MINIMAL" -> VisualThemePreset.MATTE_MINIMAL
             "NEON_GLOW" -> VisualThemePreset.VIOLET_NEON
-            "STUDIO_TERMINAL" -> VisualThemePreset.FRACTURED_GRAPHITE
+            "STUDIO_TERMINAL", "FRACTURED_GRAPHITE" -> VisualThemePreset.CINE_NOIR
+            "EMERALD_FOREST" -> VisualThemePreset.DEEP_OCEAN
+            "NEBULA_ROSE" -> VisualThemePreset.VIOLET_NEON
             "ZEN_GALLERY" -> VisualThemePreset.DIGITAL_AURORA
             null -> inferVisualPreset(cardOpacity, blurDp, specular)
             else -> enumOrDefault(raw, VisualThemePreset.ARCTIC_CRYSTAL)
@@ -1097,5 +1196,26 @@ class PreferencesDataStore(private val context: Context) {
     private inline fun <reified T : Enum<T>> enumOrNull(raw: String?): T? {
         if (raw == null) return null
         return enumValues<T>().firstOrNull { it.name == raw }
+    }
+
+    private fun sanitizeHexString(raw: String?, fallback: String): String {
+        val cleaned = raw.orEmpty().trim().removePrefix("#").uppercase()
+        return if (cleaned.length == 6 && cleaned.all { it in '0'..'9' || it in 'A'..'F' }) {
+            "#$cleaned"
+        } else {
+            fallback
+        }
+    }
+
+    private fun parseRecentHexList(raw: String?): List<String> {
+        val defaults = listOf("#35C5F4", "#A855F7", "#F04452", "#10B981", "#FFB020", "#FF4ED8")
+        if (raw.isNullOrBlank()) return defaults
+        val parsed = raw.split(",")
+            .mapNotNull { token ->
+                val clean = token.trim().removePrefix("#").uppercase()
+                if (clean.length == 6 && clean.all { it in '0'..'9' || it in 'A'..'F' }) "#$clean" else null
+            }
+            .distinct()
+        return if (parsed.isEmpty()) defaults else parsed.take(8)
     }
 }

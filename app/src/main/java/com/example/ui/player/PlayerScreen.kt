@@ -137,7 +137,9 @@ import com.example.sandbox.pip.PipCoordinator
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import com.example.ui.theme.NetflixRed
 import com.example.ui.theme.NetflixSurface
@@ -160,6 +162,7 @@ fun PlayerScreen(
     val activity = remember(context) { context.findComponentActivity() }
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val player by viewModel.playerInstance.collectAsStateWithLifecycle()
     var manualOrientationOverride by remember(videoUri, state.settings.orientationMode) {
@@ -620,7 +623,11 @@ fun PlayerScreen(
             onPressingStateChange = { holding -> isPressingUnlock = holding },
             onUnlock = {
                 if (state.settings.enablePlayerHaptics) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (hapticEngine != null) {
+                        hapticEngine.perform(LumaHapticEvent.WINDOW_CLOSE, visualConfig)
+                    } else {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
                 }
                 viewModel.toggleLock()
             },
@@ -829,11 +836,18 @@ fun PlayerScreen(
                             color = Color.White.copy(alpha = 0.92f),
                         )
 
+                        val secondaryScrubberAccent = if (state.settings.useGlobalAccentInPlayer && visualConfig.enableDualPalette) {
+                            visualConfig.secondaryAccentColor
+                        } else {
+                            null
+                        }
                         NetflixTimelineScrubber(
                             positionMs = displayedPos,
                             durationMs = totalDuration,
                             isScrubbing = isScrubbingBar,
                             accentColor = playerAccent,
+                            secondaryAccentColor = secondaryScrubberAccent,
+                            enableHaptics = state.settings.enablePlayerHaptics,
                             onScrub = { targetMs ->
                                 isScrubbingBar = true
                                 scrubberPositionMs = targetMs
@@ -883,7 +897,11 @@ fun PlayerScreen(
                             testTag = "lock_controls_button",
                             onClick = {
                                 if (state.settings.enablePlayerHaptics) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (hapticEngine != null) {
+                                        hapticEngine.perform(LumaHapticEvent.WINDOW_OPEN, visualConfig)
+                                    } else {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
                                 }
                                 viewModel.toggleLock()
                             },
@@ -1173,10 +1191,14 @@ private fun NetflixTimelineScrubber(
     durationMs: Long,
     isScrubbing: Boolean,
     accentColor: Color,
+    secondaryAccentColor: Color? = null,
+    enableHaptics: Boolean = true,
     onScrub: (Long) -> Unit,
     onScrubFinished: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val safeDuration = durationMs.coerceAtLeast(1L)
     val fraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     var draggingActive by remember { mutableStateOf(false) }
@@ -1200,6 +1222,9 @@ private fun NetflixTimelineScrubber(
                 detectTapGestures { offset ->
                     val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                     val target = (ratio * safeDuration).toLong()
+                    if (enableHaptics) {
+                        hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                    }
                     onScrubFinished(target)
                 }
             }
@@ -1207,6 +1232,9 @@ private fun NetflixTimelineScrubber(
                 detectDragGestures(
                     onDragStart = { startOffset ->
                         draggingActive = true
+                        if (enableHaptics) {
+                            hapticEngine?.perform(LumaHapticEvent.SLIDER_DETENT, visualConfig)
+                        }
                         val ratio = (startOffset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                         latestTargetMs = (ratio * safeDuration).toLong()
                         onScrub(latestTargetMs)
@@ -1219,6 +1247,9 @@ private fun NetflixTimelineScrubber(
                     },
                     onDragEnd = {
                         draggingActive = false
+                        if (enableHaptics) {
+                            hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                        }
                         onScrubFinished(latestTargetMs)
                     },
                     onDragCancel = {
@@ -1243,11 +1274,20 @@ private fun NetflixTimelineScrubber(
                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
             )
 
-            // Active accent progress
+            // Active accent progress (dual gradient when enabled)
             val activeWidth = (usableWidth * fraction).coerceIn(0f, usableWidth)
             if (activeWidth > 0f) {
+                val progressBrush = if (secondaryAccentColor != null) {
+                    Brush.horizontalGradient(
+                        colors = listOf(accentColor, secondaryAccentColor),
+                        startX = 0f,
+                        endX = activeWidth.coerceAtLeast(1f),
+                    )
+                } else {
+                    Brush.horizontalGradient(listOf(accentColor, accentColor))
+                }
                 drawRoundRect(
-                    color = accentColor,
+                    brush = progressBrush,
                     topLeft = Offset(0f, centerY - trackH / 2f),
                     size = Size(activeWidth, trackH),
                     cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
@@ -1257,7 +1297,7 @@ private fun NetflixTimelineScrubber(
             // Crisp active accent circular thumb
             val thumbX = activeWidth.coerceIn(radius, (usableWidth - radius).coerceAtLeast(radius))
             drawCircle(
-                color = accentColor,
+                color = secondaryAccentColor ?: accentColor,
                 radius = radius,
                 center = Offset(thumbX, centerY),
             )

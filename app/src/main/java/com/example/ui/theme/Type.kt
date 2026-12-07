@@ -50,6 +50,47 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
 
+val PlayfairDisplayFamily = FontFamily(
+    Font(R.font.playfair_display, FontWeight.Normal),
+    Font(R.font.playfair_display, FontWeight.Medium),
+    Font(R.font.playfair_display, FontWeight.SemiBold),
+    Font(R.font.playfair_display, FontWeight.Bold),
+)
+
+val SyneFamily = FontFamily(
+    Font(R.font.syne, FontWeight.Normal),
+    Font(R.font.syne, FontWeight.Medium),
+    Font(R.font.syne, FontWeight.SemiBold),
+    Font(R.font.syne, FontWeight.Bold),
+)
+
+val BebasNeueFamily = FontFamily(
+    Font(R.font.bebas_neue, FontWeight.Normal),
+    Font(R.font.bebas_neue, FontWeight.Medium),
+    Font(R.font.bebas_neue, FontWeight.SemiBold),
+    Font(R.font.bebas_neue, FontWeight.Bold),
+)
+
+val NunitoFamily = FontFamily(
+    Font(R.font.nunito, FontWeight.Light),
+    Font(R.font.nunito, FontWeight.Normal),
+    Font(R.font.nunito, FontWeight.Medium),
+    Font(R.font.nunito, FontWeight.SemiBold),
+    Font(R.font.nunito, FontWeight.Bold),
+)
+
+fun previewDisplayFamilyFor(preset: AppFontPreset): FontFamily = when (preset) {
+    AppFontPreset.SPACE_INTER -> SpaceGroteskFamily
+    AppFontPreset.INTER -> InterFamily
+    AppFontPreset.OUTFIT -> OutfitFamily
+    AppFontPreset.SPACE_GROTESK -> SpaceGroteskFamily
+    AppFontPreset.JETBRAINS_MONO -> JetBrainsMonoFamily
+    AppFontPreset.PLAYFAIR_EDITORIAL -> PlayfairDisplayFamily
+    AppFontPreset.SYNE_FUTURISTIC -> SyneFamily
+    AppFontPreset.BEBAS_CINEMA -> BebasNeueFamily
+    AppFontPreset.NUNITO_ROUNDED -> NunitoFamily
+}
+
 fun buildLumaCineTypography(
     preset: AppFontPreset = AppFontPreset.SPACE_INTER,
     textScale: Float = 1.0f,
@@ -62,7 +103,19 @@ fun buildLumaCineTypography(
         AppFontPreset.OUTFIT -> Triple(OutfitFamily, OutfitFamily, JetBrainsMonoFamily)
         AppFontPreset.SPACE_GROTESK -> Triple(SpaceGroteskFamily, SpaceGroteskFamily, JetBrainsMonoFamily)
         AppFontPreset.JETBRAINS_MONO -> Triple(JetBrainsMonoFamily, JetBrainsMonoFamily, JetBrainsMonoFamily)
+        AppFontPreset.PLAYFAIR_EDITORIAL -> Triple(PlayfairDisplayFamily, PlusJakartaSansFamily, JetBrainsMonoFamily)
+        AppFontPreset.SYNE_FUTURISTIC -> Triple(SyneFamily, PlusJakartaSansFamily, JetBrainsMonoFamily)
+        AppFontPreset.BEBAS_CINEMA -> Triple(BebasNeueFamily, InterFamily, JetBrainsMonoFamily)
+        AppFontPreset.NUNITO_ROUNDED -> Triple(NunitoFamily, NunitoFamily, JetBrainsMonoFamily)
     }
+
+    val isCondensedDisplay = preset == AppFontPreset.BEBAS_CINEMA
+    val displayScaleBoost = when (preset) {
+        AppFontPreset.BEBAS_CINEMA -> 1.14f
+        AppFontPreset.PLAYFAIR_EDITORIAL -> 1.04f
+        else -> 1.0f
+    }
+    val displayLetterSpacing = if (isCondensedDisplay) 0.8f else (-0.4f)
 
     val (displayWeight, headingWeight, bodyWeight, labelWeight) = when (weightPreset) {
         AppFontWeightPreset.LIGHT -> Quad(FontWeight.SemiBold, FontWeight.Medium, FontWeight.Light, FontWeight.Normal)
@@ -75,29 +128,30 @@ fun buildLumaCineTypography(
         displaySmall = TextStyle(
             fontFamily = displayFamily,
             fontWeight = displayWeight,
-            fontSize = (30f * s).sp,
-            lineHeight = (36f * s).sp,
-            letterSpacing = (-0.5).sp,
+            fontSize = (30f * s * displayScaleBoost).sp,
+            lineHeight = (36f * s * displayScaleBoost).sp,
+            letterSpacing = displayLetterSpacing.sp,
         ),
         headlineMedium = TextStyle(
             fontFamily = displayFamily,
             fontWeight = headingWeight,
-            fontSize = (24f * s).sp,
-            lineHeight = (30f * s).sp,
-            letterSpacing = (-0.3).sp,
+            fontSize = (24f * s * displayScaleBoost).sp,
+            lineHeight = (30f * s * displayScaleBoost).sp,
+            letterSpacing = (if (isCondensedDisplay) 0.6f else -0.3f).sp,
         ),
         headlineSmall = TextStyle(
             fontFamily = displayFamily,
             fontWeight = headingWeight,
-            fontSize = (20f * s).sp,
-            lineHeight = (26f * s).sp,
-            letterSpacing = (-0.2).sp,
+            fontSize = (20f * s * displayScaleBoost).sp,
+            lineHeight = (26f * s * displayScaleBoost).sp,
+            letterSpacing = (if (isCondensedDisplay) 0.5f else -0.2f).sp,
         ),
         titleLarge = TextStyle(
             fontFamily = displayFamily,
             fontWeight = headingWeight,
-            fontSize = (18f * s).sp,
+            fontSize = (18f * s * (if (isCondensedDisplay) 1.08f else 1f)).sp,
             lineHeight = (24f * s).sp,
+            letterSpacing = (if (isCondensedDisplay) 0.5f else 0f).sp,
         ),
         titleMedium = TextStyle(
             fontFamily = bodyFamily,

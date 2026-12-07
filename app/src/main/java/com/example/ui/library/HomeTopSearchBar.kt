@@ -81,6 +81,8 @@ import com.example.core.model.MediaCategory
 import com.example.core.model.MotionProfile
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
+import com.example.ui.components.lumaCeramicMatteGrain
+import com.example.ui.components.lumaLiquidTouchPulse
 import com.example.ui.components.lumaSpecularSheen
 import com.example.ui.theme.LocalLumaVisualConfig
 import com.example.ui.theme.LumaTransitions
@@ -175,6 +177,8 @@ fun NetflixHomeTopBar(
         )
 
         val searchTint = when {
+            visualConfig.isCeramicMatteActive && visualConfig.isLight -> Color(0xFFF3F6F9)
+            visualConfig.isCeramicMatteActive -> Color(0xFF1A222C)
             visualConfig.isLight -> PearlSurface
             visualConfig.backdropMode == AppBackdropMode.AMOLED_PURE -> Color(0xFF0C0F16)
             else -> Color(0xFF141D2E)
@@ -187,12 +191,16 @@ fun NetflixHomeTopBar(
                 .align(Alignment.CenterEnd)
                 .width(currentWidth)
                 .height(orbSize)
+                .lumaLiquidTouchPulse(
+                    isPressed = !searchActive && searchOrbPressed,
+                    cornerRadius = 24.dp,
+                )
                 .graphicsLayer {
                     scaleX = orbPressScale
                     scaleY = orbPressScale
                 }
                 .drawBehind {
-                    if (searchProgress > 0.05f) {
+                    if (searchProgress > 0.05f && !visualConfig.isCeramicMatteActive) {
                         drawRoundRect(
                             color = visualConfig.accentColor.copy(alpha = 0.14f * searchProgress),
                             topLeft = Offset(-2.dp.toPx(), 2.dp.toPx()),
@@ -206,7 +214,9 @@ fun NetflixHomeTopBar(
                 },
             shape = RoundedCornerShape(24.dp),
             color = searchTint.copy(
-                alpha = if (visualConfig.isLight) {
+                alpha = if (visualConfig.isCeramicMatteActive) {
+                    (0.90f + visualConfig.matteIntensity * 0.10f).coerceIn(0.90f, 1.0f)
+                } else if (visualConfig.isLight) {
                     val t = ((visualConfig.glassCardOpacity - 0.25f) / 0.65f).coerceIn(0f, 1f)
                     (0.58f + t * 0.34f + 0.06f * searchProgress).coerceIn(0.54f, 0.96f)
                 } else {
@@ -215,28 +225,38 @@ fun NetflixHomeTopBar(
             ),
             shadowElevation = 0.dp,
             border = BorderStroke(
-                width = 1.dp,
+                width = if (visualConfig.isLiquidGlassActive) 1.2.dp else 1.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        if (searchProgress > 0.12f) {
-                            activeBorderColor
-                        } else if (visualConfig.isLight) {
-                            Color.White.copy(alpha = (visualConfig.glassBorderOpacity * 2.1f).coerceIn(0.32f, 0.90f))
-                        } else {
-                            Color.White.copy(alpha = visualConfig.glassBorderOpacity.coerceIn(0.12f, 0.36f))
-                        },
-                        if (visualConfig.isLight) {
-                            visualConfig.accentColor.copy(alpha = 0.22f + 0.28f * searchProgress)
-                        } else {
-                            visualConfig.accentColor.copy(alpha = 0.18f + 0.30f * searchProgress)
-                        },
-                    ),
+                    colors = if (visualConfig.isLiquidGlassActive) {
+                        val lg = visualConfig.liquidGlassIntensity
+                        listOf(
+                            Color.White.copy(alpha = (0.35f + lg * 0.45f).coerceIn(0.25f, 0.85f)),
+                            visualConfig.accentColor.copy(alpha = (0.28f + 0.38f * searchProgress + lg * 0.18f).coerceIn(0.20f, 0.85f)),
+                            visualConfig.secondaryAccentColor.copy(alpha = (0.22f + lg * 0.28f).coerceIn(0.18f, 0.65f)),
+                        )
+                    } else {
+                        listOf(
+                            if (searchProgress > 0.12f) {
+                                activeBorderColor
+                            } else if (visualConfig.isLight) {
+                                Color.White.copy(alpha = (visualConfig.glassBorderOpacity * 2.1f).coerceIn(0.32f, 0.90f))
+                            } else {
+                                Color.White.copy(alpha = visualConfig.glassBorderOpacity.coerceIn(0.12f, 0.36f))
+                            },
+                            if (visualConfig.isLight) {
+                                visualConfig.accentColor.copy(alpha = 0.22f + 0.28f * searchProgress)
+                            } else {
+                                visualConfig.accentColor.copy(alpha = 0.18f + 0.30f * searchProgress)
+                            },
+                        )
+                    },
                 ),
             ),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .lumaCeramicMatteGrain()
                     .lumaSpecularSheen(
                         accentColor = visualConfig.accentColor,
                         cornerRadius = 24.dp,
@@ -453,12 +473,24 @@ private fun CategoryGlassDock(
                 val widthDp = with(density) { indicatorWidthPx.value.toDp() }
                 val accent = visualConfig.accentColor
                 val gradientBottom = lerp(accent, Color.Black, if (visualConfig.isLight) 0.10f else 0.22f)
+                val travelStretch = if (visualConfig.isLiquidGlassActive &&
+                    !visualConfig.reduceMotion &&
+                    visualConfig.motionProfile != MotionProfile.INSTANT &&
+                    activeBounds != null
+                ) {
+                    (kotlin.math.abs(activeBounds.leftPx - indicatorLeftPx.value) /
+                        activeBounds.widthPx.coerceAtLeast(32f)).coerceIn(0f, 1.4f)
+                } else 0f
 
                 Box(
                     modifier = Modifier
                         .offset(x = offsetDp)
                         .width(widthDp)
                         .height(40.dp)
+                        .graphicsLayer {
+                            scaleX = 1f + travelStretch * 0.22f
+                            scaleY = 1f - travelStretch * 0.09f
+                        }
                         .drawBehind {
                             drawRoundRect(
                                 color = accent.copy(alpha = if (visualConfig.isLight) 0.18f else 0.28f),
@@ -551,6 +583,10 @@ private fun CategoryDockChip(
     Box(
         modifier = modifier
             .height(40.dp)
+            .lumaLiquidTouchPulse(
+                isPressed = pressed,
+                cornerRadius = 20.dp,
+            )
             .clip(RoundedCornerShape(20.dp))
             .clickable(
                 enabled = enabled,

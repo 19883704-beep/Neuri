@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AiMetadataMode
 import com.example.core.model.AnimationCurvePreset
 import com.example.core.model.AnimationExtravaganceLevel
@@ -9,8 +10,10 @@ import com.example.core.model.AppThemePolarity
 import com.example.core.model.BufferProfile
 import com.example.core.model.DecoderPreference
 import com.example.core.model.DeviceLiveTelemetry
+import com.example.core.model.DynamicColorHarmonyMode
 import com.example.core.model.EngineResourceWeightEvaluator
 import com.example.core.model.FrameRateMatchMode
+import com.example.core.model.HapticIntensityLevel
 import com.example.core.model.MotionProfile
 import com.example.core.model.PageTransitionType
 import com.example.core.model.RefreshRatePolicy
@@ -19,6 +22,7 @@ import com.example.core.model.ResourcePowerMode
 import com.example.core.model.SeekPrecisionMode
 import com.example.core.model.SettingRuleKey
 import com.example.core.model.SettingsPolicyResolver
+import com.example.core.model.TactileFeedbackMode
 import com.example.core.model.ThermalStateLevel
 import com.example.core.model.ThumbnailQualityMode
 import com.example.core.model.TransitionStyle
@@ -292,9 +296,16 @@ class SettingsPolicyResolverTest {
     }
 
     @Test
-    fun `all 12 visual theme presets and top 5 favorites are distinct and obey amoled and dual palette rules`() {
-        assertEquals(12, VisualThemePreset.entries.size)
+    fun `all 10 visual theme presets and top 5 favorites are distinct and obey amoled and dual palette rules`() {
+        assertEquals(10, VisualThemePreset.entries.size)
         assertEquals(10, AppBackdropMode.entries.size)
+        assertTrue(VisualThemePreset.entries.contains(VisualThemePreset.LIQUID_GLASS))
+        assertTrue(VisualThemePreset.LIQUID_GLASS.adaptivePolarity)
+        assertTrue(
+            VisualThemePreset.entries.none {
+                it.name in setOf("FRACTURED_GRAPHITE", "NEBULA_ROSE", "EMERALD_FOREST")
+            },
+        )
 
         val favorites = VisualThemePreset.topFavorites
         assertEquals(5, favorites.size)
@@ -371,13 +382,18 @@ class SettingsPolicyResolverTest {
         val normalizedLight = DynamicColorEngine.normalizeDynamicAccent(washedPastel, isLight = true)
         assertTrue("Expected strong contrast in light mode, was ${normalizedLight.luminance()}", normalizedLight.luminance() < 0.35f)
 
-        GlobalAccentPreset.entries.forEach { preset ->
-            val darkPair = DynamicColorEngine.resolveDualAccentPair(preset, darkMud, isLight = false)
-            val lightPair = DynamicColorEngine.resolveDualAccentPair(preset, darkMud, isLight = true)
-            assertNotEquals(darkPair.primary, darkPair.secondaryGlow)
-            assertNotEquals(lightPair.primary, lightPair.secondaryGlow)
-            assertTrue(lightPair.primary.luminance() < 0.45f)
-        }
+        GlobalAccentPreset.entries
+            .filter { it != GlobalAccentPreset.CUSTOM_HEX }
+            .forEach { preset ->
+                val darkPair = DynamicColorEngine.resolveDualAccentPair(preset, darkMud, isLight = false)
+                val lightPair = DynamicColorEngine.resolveDualAccentPair(preset, darkMud, isLight = true)
+                assertNotEquals(darkPair.primary, darkPair.secondaryGlow)
+                assertNotEquals(lightPair.primary, lightPair.secondaryGlow)
+                assertTrue(
+                    "Expected dark primary in light mode for $preset, got ${lightPair.primary.luminance()}",
+                    lightPair.primary.luminance() < 0.45f,
+                )
+            }
     }
 
     @Test
@@ -527,5 +543,128 @@ class SettingsPolicyResolverTest {
         // High-res icons & >2K textures remain intact even when motion is reduced for accessibility
         assertEquals(ThumbnailQualityMode.NATIVE_2160P, a11yResolved.effective.thumbnailQualityMode)
         assertTrue(a11yResolved.effective.enableIconQualityEnhancement)
+    }
+
+    @Test
+    fun `liquid glass intensity obeys amoled and battery saver caps without mutating raw intent`() {
+        val amoledResolved = SettingsPolicyResolver.resolve(
+            UserPlayerSettings(
+                activeVisualPreset = VisualThemePreset.LIQUID_GLASS,
+                backdropMode = AppBackdropMode.AMOLED_PURE,
+                haloOnlyOnSelected = false,
+                liquidGlassIntensity = 0.92f,
+            ),
+        )
+        assertEquals(0.55f, amoledResolved.effective.liquidGlassIntensity, 0.001f)
+        assertEquals(0.92f, amoledResolved.raw.liquidGlassIntensity, 0.001f)
+        assertTrue(amoledResolved.isOverridden(SettingRuleKey.LIQUID_GLASS_INTENSITY))
+
+        val batteryResolved = SettingsPolicyResolver.resolve(
+            UserPlayerSettings(
+                activeVisualPreset = VisualThemePreset.LIQUID_GLASS,
+                backdropMode = AppBackdropMode.DYNAMIC_OBSIDIAN,
+                resourcePowerMode = ResourcePowerMode.BATTERY_SAVER,
+                enableMaxRenderMode = false,
+                liquidGlassIntensity = 0.92f,
+            ),
+        )
+        assertEquals(0.60f, batteryResolved.effective.liquidGlassIntensity, 0.001f)
+        assertEquals(0.92f, batteryResolved.raw.liquidGlassIntensity, 0.001f)
+    }
+
+    @Test
+    fun `ceramic matte minimal locks glass blur specular and ambient glow while honoring matte intensity`() {
+        val resolved = SettingsPolicyResolver.resolve(
+            UserPlayerSettings(
+                activeVisualPreset = VisualThemePreset.MATTE_MINIMAL,
+                glassBlurDp = 16,
+                glassBlurIntensity = 1.0f,
+                showGlassSpecularHighlight = true,
+                glassSpecularIntensity = 0.85f,
+                ambientGlowIntensity = 0.90f,
+                matteIntensity = 0.82f,
+            ),
+        )
+        assertFalse(resolved.isEnabled(SettingRuleKey.GLASS_BLUR))
+        assertFalse(resolved.isEnabled(SettingRuleKey.AMBIENT_GLOW))
+        assertEquals(0, resolved.effective.glassBlurDp)
+        assertEquals(0f, resolved.effective.glassBlurIntensity, 0.001f)
+        assertFalse(resolved.effective.showGlassSpecularHighlight)
+        assertEquals(0f, resolved.effective.glassSpecularIntensity, 0.001f)
+        assertEquals(0f, resolved.effective.ambientGlowIntensity, 0.001f)
+        assertEquals(0.82f, resolved.effective.matteIntensity, 0.001f)
+        assertEquals(16, resolved.raw.glassBlurDp)
+    }
+
+    @Test
+    fun `custom hex parsing contrast check and harmonic secondary modes work deterministically`() {
+        val parsed = DynamicColorEngine.parseHexColorOrNull("#FF5733")
+        assertNotNull(parsed)
+        assertEquals("#FF5733", DynamicColorEngine.colorToHex(parsed!!))
+        assertEquals(null, DynamicColorEngine.parseHexColorOrNull("#XYZ123"))
+
+        val darkBg = AbyssalObsidian
+        val veryDarkColor = Color(0xFF0A0F18)
+        assertTrue(DynamicColorEngine.contrastRatio(veryDarkColor, darkBg) < 3.0f)
+        val improved = DynamicColorEngine.suggestReadableContrast(veryDarkColor, isLight = false)
+        assertTrue(DynamicColorEngine.contrastRatio(improved, darkBg) >= 4.5f)
+
+        val customPair = DynamicColorEngine.resolveDualAccentPair(
+            preset = GlobalAccentPreset.CUSTOM_HEX,
+            isLight = false,
+            enableDualPalette = true,
+            secondaryPreset = GlobalAccentPreset.CUSTOM_HEX,
+            customPrimaryHex = "#FF5733",
+            customSecondaryHex = "#22D3EE",
+        )
+        assertEquals("#FF5733", DynamicColorEngine.colorToHex(customPair.primary))
+        assertEquals("#22D3EE", DynamicColorEngine.colorToHex(customPair.secondaryGlow))
+
+        val analogous = DynamicColorEngine.computeHarmonicSecondary(
+            primary = Color(0xFF35C5F4),
+            isLight = false,
+            harmonyMode = DynamicColorHarmonyMode.ANALOGOUS,
+        )
+        val splitComp = DynamicColorEngine.computeHarmonicSecondary(
+            primary = Color(0xFF35C5F4),
+            isLight = false,
+            harmonyMode = DynamicColorHarmonyMode.SPLIT_COMPLEMENTARY,
+        )
+        val cinemaTemp = DynamicColorEngine.computeHarmonicSecondary(
+            primary = Color(0xFF35C5F4),
+            isLight = false,
+            harmonyMode = DynamicColorHarmonyMode.CINEMA_TEMPERATURE,
+        )
+        assertNotEquals(analogous, splitComp)
+        assertNotEquals(splitComp, cinemaTemp)
+    }
+
+    @Test
+    fun `accent special effects dual alive flow and haptic intensity obey reduce motion and tactile policies`() {
+        val reducedResolved = SettingsPolicyResolver.resolve(
+            UserPlayerSettings(
+                reduceMotion = true,
+                enableDualAliveFlow = true,
+                accentSpecialEffectMode = AccentSpecialEffectMode.FULL_SUITE_2K,
+                tactileFeedbackMode = TactileFeedbackMode.VISUAL,
+                hapticIntensityLevel = HapticIntensityLevel.CRISP,
+            ),
+        )
+        assertFalse(reducedResolved.isEnabled(SettingRuleKey.DUAL_ALIVE_FLOW))
+        assertFalse(reducedResolved.isEnabled(SettingRuleKey.ACCENT_SPECIAL_EFFECTS))
+        assertFalse(reducedResolved.isEnabled(SettingRuleKey.HAPTIC_INTENSITY))
+        assertFalse(reducedResolved.effective.enableDualAliveFlow)
+        assertEquals(AccentSpecialEffectMode.NONE, reducedResolved.effective.accentSpecialEffectMode)
+
+        val syncedResolved = SettingsPolicyResolver.resolve(
+            UserPlayerSettings(
+                tactileFeedbackMode = TactileFeedbackMode.SYNCED,
+                hapticIntensityLevel = HapticIntensityLevel.CRISP,
+                accentSpecialEffectMode = AccentSpecialEffectMode.FULL_SUITE_2K,
+            ),
+        )
+        assertTrue(syncedResolved.isEnabled(SettingRuleKey.HAPTIC_INTENSITY))
+        assertTrue(syncedResolved.isEnabled(SettingRuleKey.ACCENT_SPECIAL_EFFECTS))
+        assertEquals(HapticIntensityLevel.CRISP, syncedResolved.effective.hapticIntensityLevel)
     }
 }

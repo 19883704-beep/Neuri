@@ -32,6 +32,7 @@ fun LumaCineNavHost(
     externalVideoUri: String?,
     onExternalVideoConsumed: () -> Unit,
     onPlayerActiveChanged: (Boolean) -> Unit,
+    onFocusedPosterChanged: (Long?, String?) -> Unit = { _, _ -> },
 ) {
     val visualConfig = LocalLumaVisualConfig.current
 
@@ -71,6 +72,7 @@ fun LumaCineNavHost(
                         launchSingleTop = true
                     }
                 },
+                onFocusedPosterChanged = onFocusedPosterChanged,
             )
         }
 

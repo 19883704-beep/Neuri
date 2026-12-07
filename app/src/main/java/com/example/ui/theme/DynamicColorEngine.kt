@@ -4,8 +4,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import com.example.core.model.AppBackdropMode
 import com.example.core.model.ContinueWatchingEntry
+import com.example.core.model.DynamicColorHarmonyMode
 import com.example.core.model.GlobalAccentPreset
 import com.example.core.model.VideoItem
 import kotlin.math.abs
@@ -17,11 +19,13 @@ data class DualAccentPair(
     val primary: Color,
     val secondaryGlow: Color,
     val onPrimary: Color,
+    val onSecondary: Color = Color.White,
 )
 
 /**
  * Pure deterministic chromatic engine powering Global Accent dual palettes,
- * 10 backdrop GPU gradients, Dynamic Poster normalization, and light/dark adaptation.
+ * custom HEX parsing/contrast validation, 10 backdrop GPU gradients,
+ * intelligent Dynamic Poster harmonization, and light/dark adaptation.
  */
 object DynamicColorEngine {
 
@@ -31,6 +35,67 @@ object DynamicColorEngine {
         0xFF0F2C3EL,
         0xFF102B3FL,
     )
+
+    fun parseHexColorOrNull(hex: String): Color? {
+        val cleaned = hex.trim().removePrefix("#")
+        if (cleaned.length != 6 && cleaned.length != 8) return null
+        val parsed = cleaned.toLongOrNull(16) ?: return null
+        val argb = if (cleaned.length == 6) (0xFF000000L or parsed) else parsed
+        return Color(argb.toInt())
+    }
+
+    fun parseHexColor(hex: String, fallback: Color = GlacialCyan): Color {
+        return parseHexColorOrNull(hex) ?: fallback
+    }
+
+    fun colorToHex(color: Color): String {
+        val rgb = color.toArgb() and 0xFFFFFF
+        return String.format(java.util.Locale.US, "#%06X", rgb)
+    }
+
+    fun rgbToHsv(color: Color): Triple<Float, Float, Float> {
+        val r = color.red
+        val g = color.green
+        val b = color.blue
+        val maxC = max(r, max(g, b))
+        val minC = min(r, min(g, b))
+        val delta = maxC - minC
+        val h = when {
+            delta <= 0.0001f -> 0f
+            maxC == r -> 60f * (((g - b) / delta) % 6f)
+            maxC == g -> 60f * (((b - r) / delta) + 2f)
+            else -> 60f * (((r - g) / delta) + 4f)
+        }.let { ((it % 360f) + 360f) % 360f }
+        val s = if (maxC <= 0.0001f) 0f else delta / maxC
+        return Triple(h, s.coerceIn(0f, 1f), maxC.coerceIn(0f, 1f))
+    }
+
+    fun hsvToColor(h: Float, s: Float, v: Float): Color {
+        return Color.hsv(
+            hue = ((h % 360f) + 360f) % 360f,
+            saturation = s.coerceIn(0f, 1f),
+            value = v.coerceIn(0f, 1f),
+        )
+    }
+
+    fun contrastRatio(foreground: Color, background: Color): Float {
+        val l1 = foreground.luminance()
+        val l2 = background.luminance()
+        val lighter = max(l1, l2)
+        val darker = min(l1, l2)
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    fun suggestReadableContrast(color: Color, isLight: Boolean): Color {
+        val (h, s, l) = rgbToHsl(color.red, color.green, color.blue)
+        val targetSat = s.coerceIn(0.35f, 0.94f)
+        val targetLight = if (isLight) {
+            l.coerceIn(0.24f, 0.44f)
+        } else {
+            l.coerceIn(0.54f, 0.74f)
+        }
+        return hslToColor(h, targetSat, targetLight)
+    }
 
     fun resolveActiveTitleSeedColor(
         videos: List<VideoItem>,
@@ -63,6 +128,10 @@ object DynamicColorEngine {
         isLight: Boolean = false,
         enableDualPalette: Boolean = true,
         secondaryPreset: GlobalAccentPreset? = null,
+        customPrimaryHex: String = "#35C5F4",
+        customSecondaryHex: String = "#A855F7",
+        dynamicHarmonyMode: DynamicColorHarmonyMode = DynamicColorHarmonyMode.SPLIT_COMPLEMENTARY,
+        dynamicSecondaryOverride: Color? = null,
     ): DualAccentPair {
         val (primary, defaultSecondary) = if (isLight) {
             when (preset) {
@@ -78,7 +147,14 @@ object DynamicColorEngine {
                 GlobalAccentPreset.SUNSET_ORANGE -> SunsetOrangeLight to SunsetAmberLightGlow
                 GlobalAccentPreset.DYNAMIC_POSTER -> {
                     val normalized = normalizeDynamicAccent(dynamicPosterAccent, isLight = true)
-                    normalized to computeHarmonicSecondary(normalized, isLight = true)
+                    val smartSecondary = dynamicSecondaryOverride?.let {
+                        normalizeDynamicAccent(it, isLight = true)
+                    } ?: computeHarmonicSecondary(normalized, isLight = true, harmonyMode = dynamicHarmonyMode)
+                    normalized to smartSecondary
+                }
+                GlobalAccentPreset.CUSTOM_HEX -> {
+                    val custom = parseHexColor(customPrimaryHex, GlacialCyanLight)
+                    custom to computeHarmonicSecondary(custom, isLight = true, harmonyMode = dynamicHarmonyMode)
                 }
             }
         } else {
@@ -95,7 +171,14 @@ object DynamicColorEngine {
                 GlobalAccentPreset.SUNSET_ORANGE -> SunsetOrange to SunsetAmberGlow
                 GlobalAccentPreset.DYNAMIC_POSTER -> {
                     val normalized = normalizeDynamicAccent(dynamicPosterAccent, isLight = false)
-                    normalized to computeHarmonicSecondary(normalized, isLight = false)
+                    val smartSecondary = dynamicSecondaryOverride?.let {
+                        normalizeDynamicAccent(it, isLight = false)
+                    } ?: computeHarmonicSecondary(normalized, isLight = false, harmonyMode = dynamicHarmonyMode)
+                    normalized to smartSecondary
+                }
+                GlobalAccentPreset.CUSTOM_HEX -> {
+                    val custom = parseHexColor(customPrimaryHex, GlacialCyan)
+                    custom to computeHarmonicSecondary(custom, isLight = false, harmonyMode = dynamicHarmonyMode)
                 }
             }
         }
@@ -105,17 +188,42 @@ object DynamicColorEngine {
                 val neutralTarget = if (isLight) Color(0xFF475569) else Color(0xFF94A3B8)
                 lerp(primary, neutralTarget, 0.48f)
             }
-            secondaryPreset != null && secondaryPreset != preset -> {
-                resolvePrimaryOnly(secondaryPreset, dynamicPosterAccent, isLight)
+            secondaryPreset == null -> {
+                // Explicit Auto Harmonic mode
+                computeHarmonicSecondary(primary, isLight = isLight, harmonyMode = dynamicHarmonyMode)
+            }
+            secondaryPreset == GlobalAccentPreset.CUSTOM_HEX -> {
+                parseHexColor(
+                    customSecondaryHex,
+                    if (isLight) ElectricVioletLight else ElectricViolet,
+                )
+            }
+            secondaryPreset == GlobalAccentPreset.DYNAMIC_POSTER -> {
+                dynamicSecondaryOverride?.let { normalizeDynamicAccent(it, isLight) }
+                    ?: computeHarmonicSecondary(
+                        normalizeDynamicAccent(dynamicPosterAccent, isLight),
+                        isLight = isLight,
+                        harmonyMode = dynamicHarmonyMode,
+                    )
+            }
+            secondaryPreset != preset -> {
+                resolvePrimaryOnly(
+                    preset = secondaryPreset,
+                    dynamicPosterAccent = dynamicPosterAccent,
+                    isLight = isLight,
+                    customPrimaryHex = customSecondaryHex,
+                )
             }
             else -> defaultSecondary
         }
 
         val onPrimary = if (primary.luminance() > 0.44f) AbyssalObsidian else Color.White
+        val onSecondary = if (resolvedSecondary.luminance() > 0.44f) AbyssalObsidian else Color.White
         return DualAccentPair(
             primary = primary,
             secondaryGlow = resolvedSecondary,
             onPrimary = onPrimary,
+            onSecondary = onSecondary,
         )
     }
 
@@ -123,6 +231,7 @@ object DynamicColorEngine {
         preset: GlobalAccentPreset,
         dynamicPosterAccent: Color,
         isLight: Boolean,
+        customPrimaryHex: String = "#35C5F4",
     ): Color {
         return if (isLight) {
             when (preset) {
@@ -137,6 +246,7 @@ object DynamicColorEngine {
                 GlobalAccentPreset.TITANIUM_SILVER -> TitaniumSilverLight
                 GlobalAccentPreset.SUNSET_ORANGE -> SunsetOrangeLight
                 GlobalAccentPreset.DYNAMIC_POSTER -> normalizeDynamicAccent(dynamicPosterAccent, isLight = true)
+                GlobalAccentPreset.CUSTOM_HEX -> parseHexColor(customPrimaryHex, ElectricVioletLight)
             }
         } else {
             when (preset) {
@@ -151,6 +261,7 @@ object DynamicColorEngine {
                 GlobalAccentPreset.TITANIUM_SILVER -> TitaniumSilver
                 GlobalAccentPreset.SUNSET_ORANGE -> SunsetOrange
                 GlobalAccentPreset.DYNAMIC_POSTER -> normalizeDynamicAccent(dynamicPosterAccent, isLight = false)
+                GlobalAccentPreset.CUSTOM_HEX -> parseHexColor(customPrimaryHex, ElectricViolet)
             }
         }
     }
@@ -166,7 +277,7 @@ object DynamicColorEngine {
         val targetSat = if (isLight) {
             if (isNeutral) 0.52f else s.coerceIn(0.62f, 0.88f)
         } else {
-            if (isNeutral) 0.65f else s.coerceIn(0.64f, 0.92f)
+            if (isNeutral) 0.65f else s.coerceIn(0.66f, 0.94f)
         }
         val targetLight = if (isLight) {
             l.coerceIn(0.32f, 0.43f)
@@ -177,16 +288,40 @@ object DynamicColorEngine {
     }
 
     /**
-     * Generates an analogous/split harmonic secondary glow (+34 deg hue shift).
+     * Intelligent perceptual secondary color generator supporting Analogous (+34°),
+     * Split-Complementary (+150°), and Cinema Temperature counterpoint.
      */
-    fun computeHarmonicSecondary(primary: Color, isLight: Boolean): Color {
+    fun computeHarmonicSecondary(
+        primary: Color,
+        isLight: Boolean,
+        harmonyMode: DynamicColorHarmonyMode = DynamicColorHarmonyMode.ANALOGOUS,
+    ): Color {
         val (h, s, l) = rgbToHsl(primary.red, primary.green, primary.blue)
-        val shiftedHue = (h + 34f) % 360f
-        val shiftedSat = (s * 0.94f).coerceIn(0.55f, 0.90f)
+        val shiftedHue = when (harmonyMode) {
+            DynamicColorHarmonyMode.ANALOGOUS -> (h + 34f) % 360f
+            DynamicColorHarmonyMode.SPLIT_COMPLEMENTARY -> {
+                if (h in 175f..255f) (h + 138f) % 360f else (h + 152f) % 360f
+            }
+            DynamicColorHarmonyMode.CINEMA_TEMPERATURE -> {
+                val isCool = h in 140f..280f
+                if (isCool) {
+                    // Pair cool posters with warm cinema amber/coral counterpoint
+                    if (h < 210f) 28f else 332f
+                } else {
+                    // Pair warm posters with electric cyan/indigo counterpoint
+                    if (h < 60f) 202f else 248f
+                }
+            }
+        }
+        val shiftedSat = when (harmonyMode) {
+            DynamicColorHarmonyMode.ANALOGOUS -> (s * 0.94f).coerceIn(0.55f, 0.90f)
+            DynamicColorHarmonyMode.SPLIT_COMPLEMENTARY -> (s * 0.92f).coerceIn(0.60f, 0.92f)
+            DynamicColorHarmonyMode.CINEMA_TEMPERATURE -> (s * 0.96f).coerceIn(0.64f, 0.94f)
+        }
         val shiftedLight = if (isLight) {
-            (l + 0.04f).coerceIn(0.36f, 0.48f)
+            (l + 0.04f).coerceIn(0.34f, 0.48f)
         } else {
-            (l + 0.05f).coerceIn(0.58f, 0.74f)
+            (l + 0.04f).coerceIn(0.56f, 0.74f)
         }
         return hslToColor(shiftedHue, shiftedSat, shiftedLight)
     }

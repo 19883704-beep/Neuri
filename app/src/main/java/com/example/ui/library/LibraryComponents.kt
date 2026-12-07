@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -83,11 +84,17 @@ import com.example.core.model.VideoItem
 import com.example.core.model.WatchStatistics
 import com.example.core.util.FormatUtils
 import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.lumaDualChromaticBorder
+import com.example.ui.components.lumaLiquidTouchPulse
+import com.example.ui.components.lumaOuterShadow
+import com.example.ui.components.lumaPrismaticTapRipple
 import com.example.ui.components.LumaEnhancedIcon
 import com.example.ui.theme.AbyssalObsidian
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import com.example.ui.theme.PearlSurface
 import java.io.File
@@ -105,6 +112,7 @@ fun VerticalPosterCard(
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -127,21 +135,39 @@ fun VerticalPosterCard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
+            .lumaLiquidTouchPulse(
+                isPressed = pressed,
+                cornerRadius = visualConfig.cardCornerRadiusDp.dp,
+            )
+            .lumaPrismaticTapRipple(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+            .then(
+                if (pressed) Modifier.lumaDualChromaticBorder(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+                else Modifier,
+            )
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .lumaOuterShadow(
+                shape = cornerShape,
+                intensity = visualConfig.glassShadowIntensity,
+                isLight = visualConfig.isLight,
+                flatMatte = visualConfig.isCeramicMatteActive,
+            )
             .clip(cornerShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                    onClick()
+                },
                 onLongClick = onEditMetadata,
             )
             .testTag("vertical_poster_card"),
         shape = cornerShape,
         color = if (visualConfig.isLight) PearlSurface else Color(0xFF0E1420),
-        shadowElevation = (visualConfig.glassShadowIntensity * 6f).dp,
+        shadowElevation = 0.dp,
         border = if (borderAlpha > 0.01f && borderWidth > 0.dp) {
             BorderStroke(
                 width = borderWidth,
@@ -203,6 +229,11 @@ fun VerticalPosterCard(
             }
 
             if (visualConfig.showPosterProgressBars && video.progressFraction > 0.01f) {
+                val barBrush = if (visualConfig.enableDualPalette) {
+                    Brush.horizontalGradient(listOf(posterAccent, visualConfig.secondaryAccentColor))
+                } else {
+                    Brush.horizontalGradient(listOf(posterAccent, posterAccent))
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -214,7 +245,7 @@ fun VerticalPosterCard(
                         modifier = Modifier
                             .fillMaxWidth(video.progressFraction)
                             .height(3.dp)
-                            .background(posterAccent),
+                            .background(barBrush),
                     )
                 }
             }
@@ -235,6 +266,7 @@ fun ContinueWatchingPosterCard(
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -269,21 +301,39 @@ fun ContinueWatchingPosterCard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
+            .lumaLiquidTouchPulse(
+                isPressed = pressed,
+                cornerRadius = visualConfig.cardCornerRadiusDp.dp,
+            )
+            .lumaPrismaticTapRipple(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+            .then(
+                if (pressed) Modifier.lumaDualChromaticBorder(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+                else Modifier,
+            )
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .lumaOuterShadow(
+                shape = cornerShape,
+                intensity = visualConfig.glassShadowIntensity,
+                isLight = visualConfig.isLight,
+                flatMatte = visualConfig.isCeramicMatteActive,
+            )
             .clip(cornerShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                    onClick()
+                },
                 onLongClick = onEditMetadata,
             )
             .testTag("continue_watching_poster_card"),
         shape = cornerShape,
         color = if (visualConfig.isLight) PearlSurface else Color(0xFF0E1420),
-        shadowElevation = (visualConfig.glassShadowIntensity * 6f).dp,
+        shadowElevation = 0.dp,
         border = if (borderAlpha > 0.01f && borderWidth > 0.dp) {
             BorderStroke(
                 width = borderWidth,
@@ -382,6 +432,11 @@ fun ContinueWatchingPosterCard(
             }
 
             if (visualConfig.showPosterProgressBars && active.progressFraction > 0.01f) {
+                val barBrush = if (visualConfig.enableDualPalette) {
+                    Brush.horizontalGradient(listOf(posterAccent, visualConfig.secondaryAccentColor))
+                } else {
+                    Brush.horizontalGradient(listOf(posterAccent, posterAccent))
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -393,7 +448,7 @@ fun ContinueWatchingPosterCard(
                         modifier = Modifier
                             .fillMaxWidth(active.progressFraction)
                             .height(3.dp)
-                            .background(posterAccent),
+                            .background(barBrush),
                     )
                 }
             }
@@ -413,6 +468,7 @@ fun CatalogTitlePosterCard(
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -435,21 +491,39 @@ fun CatalogTitlePosterCard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
+            .lumaLiquidTouchPulse(
+                isPressed = pressed,
+                cornerRadius = visualConfig.cardCornerRadiusDp.dp,
+            )
+            .lumaPrismaticTapRipple(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+            .then(
+                if (pressed) Modifier.lumaDualChromaticBorder(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+                else Modifier,
+            )
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .lumaOuterShadow(
+                shape = cornerShape,
+                intensity = visualConfig.glassShadowIntensity,
+                isLight = visualConfig.isLight,
+                flatMatte = visualConfig.isCeramicMatteActive,
+            )
             .clip(cornerShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                    onClick()
+                },
                 onLongClick = onEditMetadata,
             )
             .testTag("catalog_poster_card"),
         shape = cornerShape,
         color = if (visualConfig.isLight) PearlSurface else Color(0xFF0E1420),
-        shadowElevation = (visualConfig.glassShadowIntensity * 6f).dp,
+        shadowElevation = 0.dp,
         border = if (borderAlpha > 0.01f && borderWidth > 0.dp) {
             BorderStroke(
                 width = borderWidth,
@@ -548,10 +622,14 @@ fun CatalogTitlePosterCard(
             }
 
             if (visualConfig.showPosterProgressBars && catalogTitle.overallProgress > 0.01f) {
-                val barBrush = if (visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT) {
-                    Brush.horizontalGradient(listOf(posterAccent, Color.White.copy(alpha = 0.88f)))
-                } else {
-                    Brush.horizontalGradient(listOf(posterAccent, posterAccent))
+                val barBrush = when {
+                    visualConfig.enableDualPalette -> Brush.horizontalGradient(
+                        listOf(posterAccent, visualConfig.secondaryAccentColor),
+                    )
+                    visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT -> Brush.horizontalGradient(
+                        listOf(posterAccent, Color.White.copy(alpha = 0.88f)),
+                    )
+                    else -> Brush.horizontalGradient(listOf(posterAccent, posterAccent))
                 }
                 Box(
                     modifier = Modifier
@@ -582,6 +660,7 @@ fun SeriesPosterCard(
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -604,20 +683,38 @@ fun SeriesPosterCard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
+            .lumaLiquidTouchPulse(
+                isPressed = pressed,
+                cornerRadius = visualConfig.cardCornerRadiusDp.dp,
+            )
+            .lumaPrismaticTapRipple(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+            .then(
+                if (pressed) Modifier.lumaDualChromaticBorder(cornerRadius = visualConfig.cardCornerRadiusDp.dp)
+                else Modifier,
+            )
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .lumaOuterShadow(
+                shape = cornerShape,
+                intensity = visualConfig.glassShadowIntensity,
+                isLight = visualConfig.isLight,
+                flatMatte = visualConfig.isCeramicMatteActive,
+            )
             .clip(cornerShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                    onClick()
+                },
             )
             .testTag("series_poster_card"),
         shape = cornerShape,
         color = if (visualConfig.isLight) PearlSurface else Color(0xFF0E1420),
-        shadowElevation = (visualConfig.glassShadowIntensity * 6f).dp,
+        shadowElevation = 0.dp,
         border = if (borderAlpha > 0.01f && borderWidth > 0.dp) {
             BorderStroke(
                 width = borderWidth,
@@ -678,6 +775,11 @@ fun SeriesPosterCard(
             }
 
             if (visualConfig.showPosterProgressBars && series.overallProgress > 0.01f) {
+                val barBrush = if (visualConfig.enableDualPalette) {
+                    Brush.horizontalGradient(listOf(posterAccent, visualConfig.secondaryAccentColor))
+                } else {
+                    Brush.horizontalGradient(listOf(posterAccent, posterAccent))
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -689,7 +791,7 @@ fun SeriesPosterCard(
                         modifier = Modifier
                             .fillMaxWidth(series.overallProgress)
                             .height(3.dp)
-                            .background(posterAccent),
+                            .background(barBrush),
                     )
                 }
             }
@@ -720,11 +822,19 @@ fun SeriesEpisodesSheetContent(
 
         series.episodes.forEach { episode ->
             val rowCorner = visualConfig.cardCornerRadiusDp.dp.coerceIn(10.dp, 26.dp)
+            val rowInteraction = remember { MutableInteractionSource() }
             FrostedGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .lumaLiquidTouchPulse(
+                        interactionSource = rowInteraction,
+                        cornerRadius = rowCorner,
+                    )
                     .clip(RoundedCornerShape(rowCorner))
-                    .clickable { onSelectEpisode(episode) }
+                    .clickable(
+                        interactionSource = rowInteraction,
+                        indication = LocalIndication.current,
+                    ) { onSelectEpisode(episode) }
                     .testTag("episode_row"),
                 shape = RoundedCornerShape(rowCorner),
                 containerAlpha = 0.54f,
@@ -798,6 +908,13 @@ fun SeriesEpisodesSheetContent(
                     }
 
                     if (episode.progressFraction > 0.01f) {
+                        val barBrush = if (visualConfig.enableDualPalette) {
+                            Brush.horizontalGradient(
+                                listOf(visualConfig.accentColor, visualConfig.secondaryAccentColor),
+                            )
+                        } else {
+                            Brush.horizontalGradient(listOf(visualConfig.accentColor, visualConfig.accentColor))
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -808,7 +925,7 @@ fun SeriesEpisodesSheetContent(
                                 modifier = Modifier
                                     .fillMaxWidth(episode.progressFraction)
                                     .height(2.5.dp)
-                                    .background(visualConfig.accentColor),
+                                    .background(barBrush),
                             )
                         }
                     }

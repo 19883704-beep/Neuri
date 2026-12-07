@@ -6,23 +6,27 @@ import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -62,13 +66,20 @@ import com.example.core.model.BottomBarStyle
 import com.example.core.model.CatalogTitle
 import com.example.core.model.MotionProfile
 import com.example.core.model.ResolvedPlayerSettings
+import com.example.core.model.VisualThemePreset
 import com.example.ui.components.DynamicAmbientBackdrop
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
+import com.example.ui.components.lumaAnamorphicAccentSweep
+import com.example.ui.components.lumaDualChromaticBorder
+import com.example.ui.components.lumaLiquidTouchPulse
 import com.example.ui.components.lumaLiveOverlayBlur
+import com.example.ui.components.lumaPrismaticTapRipple
 import com.example.ui.components.lumaSpecularSheen
 import com.example.ui.theme.DynamicColorEngine
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import com.example.ui.theme.PearlSurface
 import kotlinx.coroutines.delay
@@ -90,6 +101,7 @@ fun AppearanceLivePreview(
     val accent = visualConfig.accentColor
     val effective = resolvedSettings.effective
     val haptic = LocalHapticFeedback.current
+    val hapticEngine = LocalLumaHapticEngine.current
 
     val scenes = remember(catalogTitles) { buildCanvasScenes(catalogTitles) }
     var pageIndex by remember { mutableIntStateOf(0) }
@@ -128,7 +140,7 @@ fun AppearanceLivePreview(
     )
 
     val triggerTransition: (Int?) -> Unit = { targetPage ->
-        performPreviewTactileFeedback(visualConfig, haptic)
+        performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.PAGE_TRANSITION)
         if (showWindowPreview) showWindowPreview = false
         pageIndex = targetPage ?: ((pageIndex + 1) % 3)
         sceneIndex = (sceneIndex + 1) % scenes.size
@@ -308,7 +320,7 @@ fun AppearanceLivePreview(
                         scene = activeScene,
                         accent = accent,
                         onDismiss = {
-                            performPreviewTactileFeedback(visualConfig, haptic)
+                            performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_CLOSE)
                             showWindowPreview = false
                         },
                     )
@@ -407,6 +419,8 @@ private fun PreviewWindowModalOverlay(
                     indication = null,
                     onClick = {},
                 )
+                .lumaDualChromaticBorder(cornerRadius = windowRadius, strokeWidth = 1.4.dp)
+                .lumaAnamorphicAccentSweep(cornerRadius = windowRadius)
                 .lumaSpecularSheen(accentColor = accent, cornerRadius = windowRadius),
             shape = RoundedCornerShape(windowRadius),
             containerAlpha = 0.88f,
@@ -458,12 +472,22 @@ private fun PreviewWindowModalOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val acceptInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .lumaLiquidTouchPulse(
+                                interactionSource = acceptInteraction,
+                                accentColor = accent,
+                                cornerRadius = buttonRadius,
+                            )
                             .clip(RoundedCornerShape(buttonRadius))
                             .background(accent)
-                            .clickable(onClick = onDismiss)
+                            .clickable(
+                                interactionSource = acceptInteraction,
+                                indication = LocalIndication.current,
+                                onClick = onDismiss,
+                            )
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -484,12 +508,22 @@ private fun PreviewWindowModalOverlay(
                             )
                         }
                     }
+                    val closeInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
+                            .lumaLiquidTouchPulse(
+                                interactionSource = closeInteraction,
+                                accentColor = accent,
+                                cornerRadius = buttonRadius,
+                            )
                             .clip(RoundedCornerShape(buttonRadius))
                             .background(visualConfig.subtleSurfaceFill)
                             .border(1.dp, visualConfig.subtleBorderColor, RoundedCornerShape(buttonRadius))
-                            .clickable(onClick = onDismiss)
+                            .clickable(
+                                interactionSource = closeInteraction,
+                                indication = LocalIndication.current,
+                                onClick = onDismiss,
+                            )
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -562,12 +596,23 @@ private fun CanvasPreviewHeader(
             }
         }
 
+        val cycleInteraction = remember { MutableInteractionSource() }
         Surface(
             modifier = Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 36.dp)
+                .lumaLiquidTouchPulse(
+                    interactionSource = cycleInteraction,
+                    accentColor = accent,
+                    cornerRadius = buttonRadius,
+                )
+                .lumaPrismaticTapRipple(cornerRadius = buttonRadius)
                 .clip(RoundedCornerShape(buttonRadius))
                 .lumaSpecularSheen(accentColor = accent, cornerRadius = buttonRadius)
-                .clickable(onClick = onCycleScene)
+                .clickable(
+                    interactionSource = cycleInteraction,
+                    indication = LocalIndication.current,
+                    onClick = onCycleScene,
+                )
                 .testTag("appearance_preview_cycle_button"),
             shape = RoundedCornerShape(buttonRadius),
             color = accent.copy(alpha = 0.16f),
@@ -591,6 +636,21 @@ private fun CanvasBottomBarSilhouette(
     onSelectTab: (Int) -> Unit,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val isLiquidGlass = visualConfig.isLiquidGlassActive
+    val animatedTabPos by animateFloatAsState(
+        targetValue = activeTab.toFloat(),
+        animationSpec = LumaTransitions.floatSpec(
+            config = visualConfig,
+            baseMs = 240,
+            dampingRatio = if (isLiquidGlass) 0.56f else 0.72f,
+            stiffness = if (isLiquidGlass) 410f else 430f,
+        ),
+        label = "canvas_pill_pos",
+    )
+    val travelDist = kotlin.math.abs(activeTab.toFloat() - animatedTabPos).coerceIn(0f, 1.5f)
+    val lensStretchX = if (isLiquidGlass && !visualConfig.reduceMotion) 1f + travelDist * 0.24f else 1f
+    val lensSquashY = if (isLiquidGlass && !visualConfig.reduceMotion) 1f - travelDist * 0.12f else 1f
+
     AnimatedContent(
         targetState = bottomBarStyle,
         transitionSpec = { LumaTransitions.contentTransform(visualConfig) },
@@ -639,35 +699,74 @@ private fun CanvasBottomBarSilhouette(
                 contentAlignment = Alignment.Center,
             ) {
                 FrostedGlassSurface(
-                    modifier = Modifier.fillMaxWidth(0.54f),
+                    modifier = Modifier.fillMaxWidth(0.58f),
                     shape = CircleShape,
                     containerAlpha = if (visualConfig.isLight) 0.90f else 0.78f,
                     tintColor = if (visualConfig.isLight) PearlSurface else visualConfig.glassSurfaceTint,
                 ) {
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                     ) {
-                        repeat(3) { idx ->
-                            val isActive = idx == activeTab
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onSelectTab(idx) }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                            ) {
+                        val slotWidth = maxWidth / 3f
+                        val capsuleBorder = if (isLiquidGlass) {
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.78f),
+                                    accent.copy(alpha = 0.68f),
+                                    visualConfig.secondaryAccentColor.copy(alpha = 0.56f),
+                                ),
+                            )
+                        } else {
+                            Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.14f)))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(x = slotWidth * animatedTabPos)
+                                .width(slotWidth)
+                                .height(14.dp)
+                                .graphicsLayer {
+                                    scaleX = lensStretchX
+                                    scaleY = lensSquashY
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            accent.copy(alpha = if (isLiquidGlass) 0.28f else 0.20f),
+                                            visualConfig.secondaryAccentColor.copy(alpha = if (isLiquidGlass) 0.22f else 0.14f),
+                                        ),
+                                    ),
+                                )
+                                .lumaDualChromaticBorder(cornerRadius = 12.dp, strokeWidth = 1.dp)
+                                .border(1.dp, capsuleBorder, CircleShape),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            repeat(3) { idx ->
+                                val isActive = idx == activeTab
                                 Box(
                                     modifier = Modifier
-                                        .width(if (isActive) 18.dp else 8.dp)
-                                        .height(5.dp)
+                                        .width(slotWidth)
+                                        .height(14.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            if (isActive) accent else visualConfig.inkTertiary.copy(alpha = 0.36f),
-                                        ),
-                                )
+                                        .clickable { onSelectTab(idx) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(if (isActive) 16.dp else 8.dp)
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isActive) accent else visualConfig.inkTertiary.copy(alpha = 0.36f),
+                                            ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -692,6 +791,11 @@ private fun CanvasFooterTelemetry(
     } else {
         "Auto"
     }
+    val finishSuffix = when (effective.activeVisualPreset) {
+        VisualThemePreset.LIQUID_GLASS -> " • Cristal ${(effective.liquidGlassIntensity * 100).toInt()}%"
+        VisualThemePreset.MATTE_MINIMAL -> " • Mate ${(effective.matteIntensity * 100).toInt()}%"
+        else -> ""
+    }
     val motionLabel = if (effective.motionProfile == MotionProfile.INSTANT || effective.reduceMotion) {
         "Mov. reducido"
     } else {
@@ -704,7 +808,7 @@ private fun CanvasFooterTelemetry(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "${effective.activeVisualPreset.label} • ${effective.cardCornerRadiusDp}dp • $colsLabel • $motionLabel",
+            text = "${effective.activeVisualPreset.label}$finishSuffix • ${effective.cardCornerRadiusDp}dp • $colsLabel • $motionLabel",
             style = MaterialTheme.typography.labelSmall,
             color = visualConfig.inkSecondary,
             maxLines = 1,

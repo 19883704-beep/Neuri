@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -68,8 +69,15 @@ import com.example.core.model.TactileFeedbackMode
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
 import com.example.ui.components.LumaLoadingIndicator
+import com.example.ui.components.lumaAnamorphicAccentSweep
+import com.example.ui.components.lumaDualChromaticBorder
+import com.example.ui.components.lumaLiquidTouchPulse
+import com.example.ui.components.lumaPrismaticTapRipple
 import com.example.ui.components.lumaSpecularSheen
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEngine
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import com.example.ui.theme.LumaVisualConfig
 
@@ -109,10 +117,17 @@ internal fun buildCanvasScenes(catalogTitles: List<CatalogTitle>): List<CanvasSc
 
 internal fun performPreviewTactileFeedback(
     visualConfig: LumaVisualConfig,
+    hapticEngine: LumaHapticEngine?,
     haptic: HapticFeedback,
+    event: LumaHapticEvent = LumaHapticEvent.CARD_SELECT,
 ) {
-    if (visualConfig.tactileFeedbackMode == TactileFeedbackMode.HAPTIC) {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    val mode = visualConfig.tactileFeedbackMode
+    if (mode == TactileFeedbackMode.HAPTIC || mode == TactileFeedbackMode.SYNCED) {
+        if (hapticEngine != null) {
+            hapticEngine.perform(event, visualConfig)
+        } else {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
     }
 }
 
@@ -191,10 +206,20 @@ internal fun PreviewTopChromeBar(
                 }
             }
 
+            val windowInteraction = remember { MutableInteractionSource() }
             FrostedGlassSurface(
                 modifier = Modifier
+                    .lumaLiquidTouchPulse(
+                        interactionSource = windowInteraction,
+                        accentColor = accent,
+                        cornerRadius = controlRadius,
+                    )
                     .clip(RoundedCornerShape(controlRadius))
-                    .clickable(onClick = onOpenWindow)
+                    .clickable(
+                        interactionSource = windowInteraction,
+                        indication = LocalIndication.current,
+                        onClick = onOpenWindow,
+                    )
                     .testTag("appearance_preview_window_button"),
                 shape = RoundedCornerShape(controlRadius),
                 containerAlpha = 0.78f,
@@ -222,10 +247,20 @@ internal fun PreviewTopChromeBar(
                 }
             }
 
+            val searchInteraction = remember { MutableInteractionSource() }
             FrostedGlassSurface(
                 modifier = Modifier
+                    .lumaLiquidTouchPulse(
+                        interactionSource = searchInteraction,
+                        accentColor = accent,
+                        cornerRadius = controlRadius,
+                    )
                     .clip(RoundedCornerShape(controlRadius))
-                    .clickable(onClick = onSearchTap),
+                    .clickable(
+                        interactionSource = searchInteraction,
+                        indication = LocalIndication.current,
+                        onClick = onSearchTap,
+                    ),
                 shape = RoundedCornerShape(controlRadius),
                 containerAlpha = 0.74f,
             ) {
@@ -262,6 +297,7 @@ internal fun PreviewCatalogPage(
     val accent = visualConfig.accentColor
     val secondary = visualConfig.secondaryAccentColor
     val haptic = LocalHapticFeedback.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val scene = scenes[activeSceneIndex % scenes.size]
     val gap: Dp = when (density) {
         CardDensityMode.COMPACT -> 5.dp
@@ -282,11 +318,11 @@ internal fun PreviewCatalogPage(
             activeTitle = "Inicio",
             isTransitionLoading = isTransitionLoading,
             onOpenWindow = {
-                performPreviewTactileFeedback(visualConfig, haptic)
+                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_OPEN)
                 onOpenWindow()
             },
             onSearchTap = {
-                performPreviewTactileFeedback(visualConfig, haptic)
+                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.PAGE_TRANSITION)
                 onCycleScene()
             },
         )
@@ -305,6 +341,8 @@ internal fun PreviewCatalogPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(heroHeight)
+                    .lumaDualChromaticBorder(cornerRadius = cardCorner, strokeWidth = 1.2.dp)
+                    .lumaAnamorphicAccentSweep(cornerRadius = cardCorner)
                     .lumaSpecularSheen(accentColor = accent, cornerRadius = cardCorner),
                 shape = RoundedCornerShape(cardCorner),
             ) {
@@ -382,12 +420,22 @@ internal fun PreviewCatalogPage(
                                 )
                             }
                             Spacer(modifier = Modifier.width(6.dp))
+                            val heroPlayInteraction = remember { MutableInteractionSource() }
                             Box(
                                 modifier = Modifier
+                                    .lumaLiquidTouchPulse(
+                                        interactionSource = heroPlayInteraction,
+                                        accentColor = accent,
+                                        cornerRadius = buttonCorner,
+                                    )
+                                    .lumaPrismaticTapRipple(cornerRadius = buttonCorner)
                                     .clip(RoundedCornerShape(buttonCorner))
                                     .background(accent)
-                                    .clickable {
-                                        performPreviewTactileFeedback(visualConfig, haptic)
+                                    .clickable(
+                                        interactionSource = heroPlayInteraction,
+                                        indication = LocalIndication.current,
+                                    ) {
+                                        performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_OPEN)
                                         onOpenWindow()
                                     }
                                     .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -428,7 +476,7 @@ internal fun PreviewCatalogPage(
                     cardCorner = cardCorner,
                     controlCorner = controlCorner,
                     onClick = {
-                        performPreviewTactileFeedback(visualConfig, haptic)
+                        performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.CARD_SELECT)
                         onSelectCard(idx)
                     },
                     modifier = Modifier
@@ -501,6 +549,21 @@ private fun PreviewPosterCard(
         FrostedGlassSurface(
             modifier = Modifier
                 .fillMaxSize()
+                .lumaLiquidTouchPulse(
+                    interactionSource = interactionSource,
+                    accentColor = cardAccent,
+                    cornerRadius = cardCorner,
+                )
+                .lumaPrismaticTapRipple(cornerRadius = cardCorner)
+                .then(
+                    if (isSelected) {
+                        Modifier
+                            .lumaDualChromaticBorder(cornerRadius = cardCorner, strokeWidth = 1.3.dp)
+                            .lumaAnamorphicAccentSweep(cornerRadius = cardCorner)
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(RoundedCornerShape(cardCorner))
                 .clickable(
                     interactionSource = interactionSource,
@@ -576,6 +639,11 @@ private fun PreviewPosterCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (visualConfig.showPosterProgressBars) {
+                            val barBrush = if (visualConfig.enableDualPalette) {
+                                Brush.horizontalGradient(listOf(cardAccent, visualConfig.secondaryAccentColor))
+                            } else {
+                                Brush.horizontalGradient(listOf(cardAccent, cardAccent))
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -588,7 +656,7 @@ private fun PreviewPosterCard(
                                         .fillMaxWidth(scene.progress)
                                         .fillMaxHeight()
                                         .clip(CircleShape)
-                                        .background(cardAccent),
+                                        .background(barBrush),
                                 )
                             }
                         }
@@ -610,6 +678,7 @@ internal fun PreviewDetailPage(
     val accent = visualConfig.accentColor
     val secondary = visualConfig.secondaryAccentColor
     val haptic = LocalHapticFeedback.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val cardCorner = (visualConfig.cardCornerRadiusDp * 0.72f).dp.coerceIn(6.dp, 22.dp)
     val buttonCorner = visualConfig.buttonCornerRadiusDp.dp.coerceIn(4.dp, 20.dp)
     val controlCorner = visualConfig.controlCornerRadiusDp.dp.coerceIn(3.dp, 14.dp)
@@ -624,11 +693,11 @@ internal fun PreviewDetailPage(
             activeTitle = "Detalle",
             isTransitionLoading = isTransitionLoading,
             onOpenWindow = {
-                performPreviewTactileFeedback(visualConfig, haptic)
+                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_OPEN)
                 onOpenWindow()
             },
             onSearchTap = {
-                performPreviewTactileFeedback(visualConfig, haptic)
+                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.PAGE_TRANSITION)
                 onCycleScene()
             },
         )
@@ -644,6 +713,8 @@ internal fun PreviewDetailPage(
                 modifier = Modifier
                     .weight(0.42f)
                     .fillMaxHeight()
+                    .lumaDualChromaticBorder(cornerRadius = cardCorner, strokeWidth = 1.3.dp)
+                    .lumaAnamorphicAccentSweep(cornerRadius = cardCorner)
                     .lumaSpecularSheen(accentColor = accent, cornerRadius = cardCorner),
                 shape = RoundedCornerShape(cardCorner),
                 isSelected = true,
@@ -690,6 +761,11 @@ internal fun PreviewDetailPage(
                             }
                         }
                         if (visualConfig.showPosterProgressBars) {
+                            val barBrush = if (visualConfig.enableDualPalette) {
+                                Brush.horizontalGradient(listOf(accent, secondary))
+                            } else {
+                                Brush.horizontalGradient(listOf(accent, accent))
+                            }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
@@ -703,7 +779,7 @@ internal fun PreviewDetailPage(
                                         .fillMaxWidth(scene.progress)
                                         .fillMaxHeight()
                                         .clip(CircleShape)
-                                        .background(accent),
+                                        .background(barBrush),
                                 )
                             }
                         }
@@ -739,8 +815,13 @@ internal fun PreviewDetailPage(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val materialReadout = when {
+                            visualConfig.isLiquidGlassActive -> "Cristal Líquido ${(visualConfig.liquidGlassIntensity * 100).toInt()}% • Blur ${visualConfig.glassBlurDp}dp"
+                            visualConfig.isCeramicMatteActive -> "Cerámica Mate ${(visualConfig.matteIntensity * 100).toInt()}% • Sombra ${(visualConfig.glassShadowIntensity * 100).toInt()}%"
+                            else -> "Cristal ${(visualConfig.glassCardOpacity * 100).toInt()}% • Blur ${visualConfig.glassBlurDp}dp"
+                        }
                         Text(
-                            text = "Cristal ${(visualConfig.glassCardOpacity * 100).toInt()}% • Blur ${visualConfig.glassBlurDp}dp",
+                            text = materialReadout,
                             style = MaterialTheme.typography.labelSmall,
                             color = secondary,
                             maxLines = 1,
@@ -751,13 +832,23 @@ internal fun PreviewDetailPage(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val nextInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .lumaLiquidTouchPulse(
+                                    interactionSource = nextInteraction,
+                                    accentColor = accent,
+                                    cornerRadius = buttonCorner,
+                                )
+                                .lumaPrismaticTapRipple(cornerRadius = buttonCorner)
                                 .clip(RoundedCornerShape(buttonCorner))
                                 .background(accent)
-                                .clickable {
-                                    performPreviewTactileFeedback(visualConfig, haptic)
+                                .clickable(
+                                    interactionSource = nextInteraction,
+                                    indication = LocalIndication.current,
+                                ) {
+                                    performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.PRIMARY_ACTION)
                                     onCycleScene()
                                 }
                                 .padding(vertical = 6.dp),
@@ -770,12 +861,22 @@ internal fun PreviewDetailPage(
                                 maxLines = 1,
                             )
                         }
+                        val tuneInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
+                                .lumaLiquidTouchPulse(
+                                    interactionSource = tuneInteraction,
+                                    accentColor = accent,
+                                    cornerRadius = buttonCorner,
+                                )
+                                .lumaPrismaticTapRipple(cornerRadius = buttonCorner)
                                 .clip(RoundedCornerShape(buttonCorner))
                                 .background(visualConfig.subtleSurfaceFill)
-                                .clickable {
-                                    performPreviewTactileFeedback(visualConfig, haptic)
+                                .clickable(
+                                    interactionSource = tuneInteraction,
+                                    indication = LocalIndication.current,
+                                ) {
+                                    performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_OPEN)
                                     onOpenWindow()
                                 }
                                 .padding(horizontal = 9.dp, vertical = 6.dp),
@@ -805,6 +906,7 @@ internal fun PreviewStatsPage(
     val accent = visualConfig.accentColor
     val secondary = visualConfig.secondaryAccentColor
     val haptic = LocalHapticFeedback.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val cardCorner = (visualConfig.cardCornerRadiusDp * 0.72f).dp.coerceIn(6.dp, 22.dp)
     val buttonCorner = visualConfig.buttonCornerRadiusDp.dp.coerceIn(4.dp, 20.dp)
     val controlCorner = visualConfig.controlCornerRadiusDp.dp.coerceIn(3.dp, 14.dp)
@@ -819,11 +921,11 @@ internal fun PreviewStatsPage(
             activeTitle = "Resumen",
             isTransitionLoading = isTransitionLoading,
             onOpenWindow = {
-                performPreviewTactileFeedback(visualConfig, haptic)
+                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_OPEN)
                 onOpenWindow()
             },
             onSearchTap = {
-                performPreviewTactileFeedback(visualConfig, haptic)
+                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.PAGE_TRANSITION)
                 onCycleScene()
             },
         )
@@ -857,12 +959,22 @@ internal fun PreviewStatsPage(
                             color = visualConfig.inkSecondary,
                         )
                     }
+                    val statsWindowInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
+                            .lumaLiquidTouchPulse(
+                                interactionSource = statsWindowInteraction,
+                                accentColor = accent,
+                                cornerRadius = buttonCorner,
+                            )
+                            .lumaPrismaticTapRipple(cornerRadius = buttonCorner)
                             .clip(RoundedCornerShape(buttonCorner))
                             .background(accent.copy(alpha = 0.16f))
-                            .clickable {
-                                performPreviewTactileFeedback(visualConfig, haptic)
+                            .clickable(
+                                interactionSource = statsWindowInteraction,
+                                indication = LocalIndication.current,
+                            ) {
+                                performPreviewTactileFeedback(visualConfig, hapticEngine, haptic, LumaHapticEvent.WINDOW_OPEN)
                                 onOpenWindow()
                             }
                             .padding(horizontal = 9.dp, vertical = 5.dp),

@@ -13,7 +13,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,15 +28,23 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -45,10 +56,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.example.R
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AmbientEffectLevel
 import com.example.core.model.AppBackdropMode
 import com.example.core.model.CardSelectionEffect
 import com.example.core.model.MotionProfile
+import com.example.ui.theme.LocalDualChromaticPhase
 import com.example.ui.theme.LocalLumaVisualConfig
 import com.example.ui.theme.LumaTransitions
 
@@ -108,27 +121,15 @@ fun DynamicAmbientBackdrop(
         label = "ambient_secondary_glow",
     )
 
-    val shouldAnimateDrift = isLifecycleActive &&
+    val dualPhaseState = LocalDualChromaticPhase.current
+    val dualAuroraActive = isLifecycleActive &&
         !visualConfig.reduceMotion &&
         visualConfig.motionProfile != MotionProfile.INSTANT &&
-        visualConfig.ambientEffectLevel == AmbientEffectLevel.INTENSE &&
-        effectiveGlow > 0.05f
-
-    val driftFactor = if (shouldAnimateDrift) {
-        val infinite = rememberInfiniteTransition(label = "ambient_drift")
-        val drift by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 9000),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "ambient_drift_phase",
-        )
-        drift
-    } else {
-        0.5f
-    }
+        effectiveGlow > 0.04f &&
+        (visualConfig.enableDualAliveFlow ||
+            visualConfig.accentSpecialEffectMode == AccentSpecialEffectMode.DUAL_AURORA ||
+            visualConfig.accentSpecialEffectMode == AccentSpecialEffectMode.FULL_SUITE_2K ||
+            visualConfig.ambientEffectLevel == AmbientEffectLevel.INTENSE)
 
     Box(
         modifier = modifier
@@ -193,34 +194,41 @@ fun DynamicAmbientBackdrop(
                         }
                     }
                     .drawBehind {
-                        val c1x = size.width * (0.20f + driftFactor * 0.08f)
-                        val c1y = size.height * (0.12f + driftFactor * 0.04f)
+                        val phase = if (dualAuroraActive) dualPhaseState.value else 0.25f
+                        val wave = kotlin.math.sin(phase * 2f * kotlin.math.PI.toFloat())
+                        val cosWave = kotlin.math.cos(phase * 2f * kotlin.math.PI.toFloat())
+                        val driftRange = if (visualConfig.ambientEffectLevel == AmbientEffectLevel.INTENSE) 0.11f else 0.06f
+                        val c1x = size.width * (0.20f + (wave * 0.5f + 0.5f) * driftRange)
+                        val c1y = size.height * (0.12f + (cosWave * 0.5f + 0.5f) * (driftRange * 0.7f))
+                        val breath1 = if (dualAuroraActive) (0.90f + 0.14f * wave) else 1f
+                        val breath2 = if (dualAuroraActive) (0.90f - 0.14f * wave) else 1f
+
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    animatedAccent.copy(alpha = primaryGlowAlpha),
-                                    visualConfig.accentColor.copy(alpha = secondaryGlowAlpha),
+                                    animatedAccent.copy(alpha = (primaryGlowAlpha * breath1).coerceIn(0f, 0.78f)),
+                                    animatedSecondaryGlow.copy(alpha = (secondaryGlowAlpha * 0.85f * breath2).coerceIn(0f, 0.52f)),
                                     Color.Transparent,
                                 ),
                                 center = Offset(c1x, c1y),
-                                radius = size.maxDimension * 0.72f,
+                                radius = size.maxDimension * 0.74f,
                             ),
-                            radius = size.maxDimension * 0.72f,
+                            radius = size.maxDimension * 0.74f,
                             center = Offset(c1x, c1y),
                         )
-                        val c2x = size.width * (0.86f - driftFactor * 0.06f)
-                        val c2y = size.height * (0.78f - driftFactor * 0.05f)
+                        val c2x = size.width * (0.86f - (wave * 0.5f + 0.5f) * driftRange)
+                        val c2y = size.height * (0.78f - (cosWave * 0.5f + 0.5f) * (driftRange * 0.75f))
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    animatedSecondaryGlow.copy(alpha = companionGlowAlpha),
-                                    animatedAccent.copy(alpha = secondaryGlowAlpha * 0.80f),
+                                    animatedSecondaryGlow.copy(alpha = (companionGlowAlpha * 1.15f * breath2).coerceIn(0f, 0.48f)),
+                                    animatedAccent.copy(alpha = (secondaryGlowAlpha * 0.75f * breath1).coerceIn(0f, 0.38f)),
                                     Color.Transparent,
                                 ),
                                 center = Offset(c2x, c2y),
-                                radius = size.maxDimension * 0.65f,
+                                radius = size.maxDimension * 0.68f,
                             ),
-                            radius = size.maxDimension * 0.65f,
+                            radius = size.maxDimension * 0.68f,
                             center = Offset(c2x, c2y),
                         )
                     },
@@ -245,53 +253,101 @@ fun FrostedGlassSurface(
 ) {
     val visualConfig = LocalLumaVisualConfig.current
     val isLight = visualConfig.isLight
+    val isLiquidGlass = visualConfig.isLiquidGlassActive
+    val liquidIntensity = visualConfig.liquidGlassIntensity.coerceIn(0f, 1f)
+    val isCeramicMatte = visualConfig.isCeramicMatteActive
+    val matteIntensity = visualConfig.matteIntensity.coerceIn(0f, 1f)
+
     val resolvedShape = shape ?: RoundedCornerShape(visualConfig.cardCornerRadiusDp.dp)
     val resolvedBorderWidth = borderThickness ?: visualConfig.glassBorderWidthDp.dp
 
-    val effectiveTint = tintColor ?: visualConfig.glassSurfaceTint
+    val rawTint = tintColor ?: visualConfig.glassSurfaceTint
+    val effectiveTint = when {
+        isCeramicMatte -> {
+            val mineralTarget = if (isLight) Color(0xFFF3F6F9) else Color(0xFF1A222C)
+            androidx.compose.ui.graphics.lerp(rawTint, mineralTarget, 0.28f + matteIntensity * 0.42f)
+        }
+        isLiquidGlass && isLight -> {
+            androidx.compose.ui.graphics.lerp(rawTint, Color(0xFFF8FCFF), 0.35f + liquidIntensity * 0.25f)
+        }
+        isLiquidGlass -> {
+            androidx.compose.ui.graphics.lerp(rawTint, visualConfig.accentColor.copy(alpha = 1f), 0.04f + liquidIntensity * 0.06f)
+        }
+        else -> rawTint
+    }
+
     val baseSurfaceTint = if (isSelected && visualConfig.cardSelectionEffect == CardSelectionEffect.COLOR_SHIFT) {
         androidx.compose.ui.graphics.lerp(effectiveTint, visualConfig.accentColor, if (isLight) 0.22f else 0.30f)
     } else {
         effectiveTint
     }
 
-    val effectiveAlpha = if (visualConfig.glassCardOpacity >= 0.99f) {
-        1.0f
-    } else if (isLight) {
-        val t = ((visualConfig.glassCardOpacity - 0.30f) / 0.70f).coerceIn(0f, 1f)
-        (0.52f + t * 0.46f).coerceIn(0.48f, 1.0f)
-    } else {
-        val scale = (visualConfig.glassCardOpacity / 0.84f).coerceIn(0.45f, 1.35f)
-        (containerAlpha * scale).coerceIn(0.24f, 0.98f)
+    val effectiveAlpha = when {
+        isCeramicMatte -> (0.86f + matteIntensity * 0.14f).coerceIn(0.86f, 1.0f)
+        visualConfig.glassCardOpacity >= 0.99f -> 1.0f
+        else -> {
+            val t = ((visualConfig.glassCardOpacity - 0.30f) / 0.70f).coerceIn(0f, 1f)
+            val hierarchyBias = ((containerAlpha - 0.62f) * 0.25f).coerceIn(-0.08f, 0.12f)
+            val liquidClarityOffset = if (isLiquidGlass) -(0.06f * liquidIntensity) else 0f
+            if (isLight) {
+                (0.32f + t * 0.65f + hierarchyBias + liquidClarityOffset).coerceIn(0.30f, 0.98f)
+            } else {
+                (0.28f + t * 0.68f + hierarchyBias + liquidClarityOffset).coerceIn(0.24f, 0.98f)
+            }
+        }
     }
 
-    val baseBorderAlpha = visualConfig.glassBorderOpacity.coerceIn(0f, 0.50f)
+    val baseBorderAlpha = if (isCeramicMatte) {
+        (visualConfig.glassBorderOpacity * (0.65f + matteIntensity * 0.65f)).coerceIn(0.08f, 0.44f)
+    } else if (isLiquidGlass) {
+        (visualConfig.glassBorderOpacity * (0.72f + liquidIntensity * 0.92f)).coerceIn(0.14f, 0.75f)
+    } else {
+        visualConfig.glassBorderOpacity.coerceIn(0f, 0.50f)
+    }
     val borderAlpha = if (isSelected && visualConfig.cardSelectionEffect == CardSelectionEffect.GLOW_BORDER) {
         maxOf(baseBorderAlpha, 0.65f)
     } else {
         baseBorderAlpha
     }
 
-    val borderBrush = if (isSelected) {
-        Brush.linearGradient(
+    val borderBrush = when {
+        isSelected -> Brush.linearGradient(
             colors = listOf(
                 visualConfig.accentColor.copy(alpha = 0.90f),
                 visualConfig.secondaryAccentColor.copy(alpha = 0.72f),
             ),
         )
-    } else if (isLight) {
-        val whiteRimAlpha = (borderAlpha * 2.0f).coerceIn(0f, 0.90f)
-        val coolIceRimAlpha = (borderAlpha * 0.78f).coerceIn(0f, 0.34f)
-        val accentRimAlpha = (borderAlpha * 1.05f).coerceIn(0f, 0.46f)
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = whiteRimAlpha),
-                Color(0xFFCBD5E1).copy(alpha = coolIceRimAlpha),
-                visualConfig.accentColor.copy(alpha = accentRimAlpha),
-            ),
-        )
-    } else {
-        Brush.linearGradient(
+        isLiquidGlass -> {
+            val whitePrism = Color.White.copy(alpha = (borderAlpha * (if (isLight) 1.35f else 1.15f)).coerceIn(0.18f, 0.92f))
+            val coolPrism = visualConfig.accentColor.copy(alpha = (borderAlpha * 0.85f).coerceIn(0.10f, 0.65f))
+            val violetPrism = visualConfig.secondaryAccentColor.copy(alpha = (borderAlpha * 0.72f).coerceIn(0.08f, 0.55f))
+            val bounceRim = Color.White.copy(alpha = (borderAlpha * 0.55f).coerceIn(0.08f, 0.48f))
+            Brush.linearGradient(
+                colors = listOf(whitePrism, coolPrism, violetPrism, bounceRim),
+            )
+        }
+        isCeramicMatte -> {
+            val tone = if (isLight) Color(0xFF94A3B8) else Color(0xFFE2E8F0)
+            Brush.linearGradient(
+                colors = listOf(
+                    tone.copy(alpha = borderAlpha * 1.05f),
+                    tone.copy(alpha = borderAlpha * 0.72f),
+                ),
+            )
+        }
+        isLight -> {
+            val whiteRimAlpha = (borderAlpha * 1.85f).coerceIn(0f, 0.85f)
+            val coolIceRimAlpha = (borderAlpha * 0.72f).coerceIn(0f, 0.32f)
+            val accentRimAlpha = (borderAlpha * 0.95f).coerceIn(0f, 0.44f)
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = whiteRimAlpha),
+                    Color(0xFFCBD5E1).copy(alpha = coolIceRimAlpha),
+                    visualConfig.accentColor.copy(alpha = accentRimAlpha),
+                ),
+            )
+        }
+        else -> Brush.linearGradient(
             colors = listOf(
                 Color.White.copy(alpha = borderAlpha),
                 Color.White.copy(alpha = borderAlpha * 0.35f),
@@ -300,33 +356,52 @@ fun FrostedGlassSurface(
         )
     }
 
-    val specularIntensity = if (visualConfig.showGlassSpecularHighlight) {
-        visualConfig.glassSpecularIntensity.coerceIn(0f, 1f)
-    } else {
-        0f
+    val specularIntensity = when {
+        isCeramicMatte -> 0f
+        isLiquidGlass -> ((if (visualConfig.showGlassSpecularHighlight) visualConfig.glassSpecularIntensity else 0.45f) *
+            (0.45f + liquidIntensity * 0.75f)).coerceIn(0f, 1.15f)
+        visualConfig.showGlassSpecularHighlight -> visualConfig.glassSpecularIntensity.coerceIn(0f, 1f)
+        else -> 0f
     }
 
-    val surfaceModifier = if (specularIntensity > 0.02f) {
-        Modifier.background(
-            brush = if (isLight) {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.56f * specularIntensity),
-                        Color.Transparent,
-                    ),
-                )
-            } else {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.08f * specularIntensity),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.14f * specularIntensity),
-                    ),
-                )
-            },
-        )
-    } else {
-        Modifier
+    val surfaceModifier = when {
+        isCeramicMatte -> {
+            Modifier.lumaCeramicMatteGrain(intensity = matteIntensity, enabled = true)
+        }
+        isLiquidGlass && specularIntensity > 0.02f -> {
+            val topAlpha = (if (isLight) 0.44f else 0.16f) * specularIntensity
+            val midAccent = visualConfig.accentColor.copy(alpha = 0.045f * specularIntensity * liquidIntensity)
+            val bottomRimAlpha = (if (isLight) 0.24f else 0.07f) * specularIntensity
+            Modifier.background(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = topAlpha.coerceIn(0f, 0.55f)),
+                    0.26f to midAccent,
+                    0.78f to Color.Transparent,
+                    1.0f to Color.White.copy(alpha = bottomRimAlpha.coerceIn(0f, 0.30f)),
+                ),
+            )
+        }
+        specularIntensity > 0.02f -> {
+            Modifier.background(
+                brush = if (isLight) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.34f * specularIntensity),
+                            Color.Transparent,
+                        ),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.09f * specularIntensity),
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.02f * specularIntensity),
+                        ),
+                    )
+                },
+            )
+        }
+        else -> Modifier
     }
 
     val selectionScale by animateFloatAsState(
@@ -335,14 +410,29 @@ fun FrostedGlassSurface(
         label = "card_selection_scale",
     )
 
-    val shadowElevation = (visualConfig.glassShadowIntensity * if (isSelected) 12f else 8f).dp
     val showBorder = (resolvedBorderWidth > 0.dp && borderAlpha > 0.01f) || isSelected
+    val effectiveShadowIntensity = if (isCeramicMatte) {
+        (visualConfig.glassShadowIntensity * (0.60f + matteIntensity * 0.50f)).coerceIn(0f, 0.72f)
+    } else if (isLiquidGlass) {
+        (visualConfig.glassShadowIntensity * (0.65f + liquidIntensity * 0.45f)).coerceIn(0f, 0.65f)
+    } else {
+        visualConfig.glassShadowIntensity
+    }
 
+    val selectedCornerDp = visualConfig.cardCornerRadiusDp.dp
     Surface(
-        modifier = modifier.graphicsLayer {
-            scaleX = selectionScale
-            scaleY = selectionScale
-        },
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = selectionScale
+                scaleY = selectionScale
+            }
+            .lumaOuterShadow(
+                shape = resolvedShape,
+                intensity = effectiveShadowIntensity,
+                isLight = isLight,
+                isSelected = isSelected,
+                flatMatte = isCeramicMatte,
+            ),
         shape = resolvedShape,
         color = baseSurfaceTint.copy(alpha = effectiveAlpha),
         border = if (showBorder) {
@@ -351,13 +441,74 @@ fun FrostedGlassSurface(
                 brush = borderBrush,
             )
         } else null,
-        shadowElevation = shadowElevation,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
+        val innerModifier = if (isSelected) {
+            surfaceModifier
+                .lumaDualChromaticBorder(cornerRadius = selectedCornerDp, strokeWidth = 1.6.dp)
+                .lumaAnamorphicAccentSweep(cornerRadius = selectedCornerDp)
+        } else {
+            surfaceModifier
+        }
         Box(
-            modifier = surfaceModifier,
+            modifier = innerModifier,
             content = content,
         )
+    }
+}
+
+/**
+ * Draws a crisp, outer-only soft drop shadow strictly outside [shape] using ClipOp.Difference,
+ * preventing Android RenderNode outline shadows from bleeding dark gray behind translucent glass.
+ */
+fun Modifier.lumaOuterShadow(
+    shape: Shape,
+    intensity: Float,
+    isLight: Boolean,
+    isSelected: Boolean = false,
+    flatMatte: Boolean = false,
+): Modifier = drawBehind {
+    val clamped = intensity.coerceIn(0f, 1f)
+    if (clamped <= 0.01f) return@drawBehind
+
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val innerPath = Path().apply { addOutline(outline) }
+
+    val baseColor = if (isLight) Color(0xFF475569) else Color.Black
+    val selectedBoost = if (isSelected && !flatMatte) 1.22f else 1.0f
+    val maxSpreadPx = if (flatMatte) {
+        (if (isLight) 3.2.dp else 4.2.dp).toPx() * clamped
+    } else {
+        (if (isLight) 5.5.dp else 7.5.dp).toPx() * clamped * selectedBoost
+    }
+    val yOffsetPx = if (flatMatte) {
+        2.6.dp.toPx() * clamped
+    } else {
+        1.5.dp.toPx() * clamped
+    }
+
+    clipPath(innerPath, ClipOp.Difference) {
+        val steps = if (flatMatte) 2 else 3
+        for (i in 1..steps) {
+            val fraction = i / steps.toFloat()
+            val strokePx = maxSpreadPx * fraction
+            val layerAlpha = if (flatMatte) {
+                if (isLight) (0.045f * (1.1f - fraction * 0.6f) * clamped).coerceIn(0f, 0.065f)
+                else (0.16f * (1.1f - fraction * 0.6f) * clamped).coerceIn(0f, 0.24f)
+            } else if (isLight) {
+                (0.052f * (1.15f - fraction * 0.72f) * clamped * selectedBoost).coerceIn(0f, 0.085f)
+            } else {
+                (0.22f * (1.15f - fraction * 0.72f) * clamped * selectedBoost).coerceIn(0f, 0.34f)
+            }
+            translate(top = yOffsetPx * fraction) {
+                drawOutline(
+                    outline = outline,
+                    color = baseColor.copy(alpha = layerAlpha),
+                    style = Stroke(width = strokePx * 2f),
+                )
+            }
+        }
     }
 }
 
@@ -394,6 +545,7 @@ fun FloatingCircularBackButton(
         visualConfig.backdropMode == AppBackdropMode.AMOLED_PURE -> 0.90f
         else -> maxOf(0.76f, visualConfig.glassCardOpacity)
     }
+    val interactionSource = remember { MutableInteractionSource() }
 
     FrostedGlassSurface(
         modifier = modifier
@@ -404,6 +556,10 @@ fun FloatingCircularBackButton(
                 scaleY = scale
                 translationY = (1f - progress) * -travelPx
             }
+            .lumaLiquidTouchPulse(
+                interactionSource = interactionSource,
+                cornerRadius = 24.dp,
+            )
             .lumaSpecularSheen(
                 accentColor = visualConfig.accentColor,
                 cornerRadius = 24.dp,
@@ -415,7 +571,12 @@ fun FloatingCircularBackButton(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .clickable(enabled = visible, onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    enabled = visible,
+                    onClick = onClick,
+                )
                 .testTag(testTag),
             contentAlignment = Alignment.Center,
         ) {

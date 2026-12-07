@@ -84,15 +84,21 @@ object LumaTransitions {
         AnimationCurvePreset.SPRING_LIGHT -> FastOutSlowInEasing
     }
 
-    private fun isSpringCurve(config: LumaVisualConfig): Boolean =
-        !config.reduceMotion &&
-            config.motionProfile != MotionProfile.INSTANT &&
-            (config.animationCurve == AnimationCurvePreset.SPRING_ORGANIC ||
-                config.animationCurve == AnimationCurvePreset.SPRING_LIGHT)
+    private fun isSpringCurve(config: LumaVisualConfig): Boolean {
+        if (config.reduceMotion || config.motionProfile == MotionProfile.INSTANT) return false
+        if (config.isCeramicMatteActive) return false
+        if (config.isLiquidGlassActive) return true
+        return config.animationCurve == AnimationCurvePreset.SPRING_ORGANIC ||
+            config.animationCurve == AnimationCurvePreset.SPRING_LIGHT
+    }
 
     private fun effectiveSpringDamping(base: Float, config: LumaVisualConfig): Float {
-        val curveAdjust = if (config.animationCurve == AnimationCurvePreset.SPRING_LIGHT) 0.80f else 1.0f
-        return (base * curveAdjust * extravaganceDampingMultiplier(config)).coerceIn(0.54f, 1.0f)
+        val curveAdjust = when {
+            config.isLiquidGlassActive -> 0.76f
+            config.animationCurve == AnimationCurvePreset.SPRING_LIGHT -> 0.80f
+            else -> 1.0f
+        }
+        return (base * curveAdjust * extravaganceDampingMultiplier(config)).coerceIn(0.52f, 1.0f)
     }
 
     fun floatSpec(
@@ -298,11 +304,20 @@ object LumaTransitions {
 
     fun overlayEnter(config: LumaVisualConfig): EnterTransition {
         if (config.motionProfile == MotionProfile.INSTANT || config.animationSpeedScale <= 0.01f) return fadeIn(snap())
-        val fadeSpec = floatSpec(config, baseMs = 200)
+        val fadeSpec = floatSpec(config, baseMs = if (config.isCeramicMatteActive) 150 else 200)
         if (config.animationExtravagance == AnimationExtravaganceLevel.MINIMAL || config.reduceMotion) {
             return fadeIn(fadeSpec)
         }
-        val offsetSpec = intOffsetSpec(config, baseMs = 240)
+        val offsetSpec = intOffsetSpec(config, baseMs = if (config.isCeramicMatteActive) 170 else 240)
+        if (config.isLiquidGlassActive) {
+            val elasticScale = floatSpec(config, baseMs = 260, dampingRatio = 0.68f, stiffness = 360f)
+            return when (config.windowOpenStyle) {
+                WindowOpenStyle.FADE -> fadeIn(fadeSpec)
+                WindowOpenStyle.SCALE -> fadeIn(fadeSpec) + scaleIn(elasticScale, initialScale = 0.88f)
+                WindowOpenStyle.SLIDE -> fadeIn(fadeSpec) + scaleIn(elasticScale, initialScale = 0.94f) +
+                    slideInVertically(offsetSpec) { it / 10 }
+            }
+        }
         return when (config.windowOpenStyle) {
             WindowOpenStyle.FADE -> fadeIn(fadeSpec)
             WindowOpenStyle.SCALE -> fadeIn(fadeSpec) + scaleIn(fadeSpec, initialScale = 0.94f)

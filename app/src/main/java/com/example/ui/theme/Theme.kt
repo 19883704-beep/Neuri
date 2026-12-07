@@ -1,5 +1,12 @@
 package com.example.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -9,11 +16,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AmbientEffectLevel
 import com.example.core.model.AnimationCurvePreset
 import com.example.core.model.AnimationExtravaganceLevel
@@ -24,7 +38,9 @@ import com.example.core.model.AppThemePolarity
 import com.example.core.model.BottomBarStyle
 import com.example.core.model.CardDensityMode
 import com.example.core.model.CardSelectionEffect
+import com.example.core.model.DynamicColorHarmonyMode
 import com.example.core.model.GlobalAccentPreset
+import com.example.core.model.HapticIntensityLevel
 import com.example.core.model.HeroBannerStyle
 import com.example.core.model.LoadingAnimationStyle
 import com.example.core.model.MotionProfile
@@ -37,6 +53,7 @@ import com.example.core.model.TactileFeedbackMode
 import com.example.core.model.ThumbnailQualityMode
 import com.example.core.model.TransitionStyle
 import com.example.core.model.UserPlayerSettings
+import com.example.core.model.VisualThemePreset
 import com.example.core.model.WindowOpenStyle
 
 @Immutable
@@ -47,11 +64,17 @@ data class LumaVisualConfig(
     val secondaryAccentColor: Color = GlacialIndigoGlow,
     val posterAccentColor: Color = GlacialCyan,
     val onAccentColor: Color = AbyssalObsidian,
+    val onSecondaryAccentColor: Color = Color.White,
     val canvasColor: Color = AbyssalObsidian,
     val canvasGradientStart: Color = Color(0xFF071722),
     val canvasGradientEnd: Color = Color(0xFF102D40),
     val glassSurfaceTint: Color = Color(0xFF141C2B),
     val dynamicSeedColor: Color = GlacialCyan,
+    val dynamicHarmonyMode: DynamicColorHarmonyMode = DynamicColorHarmonyMode.SPLIT_COMPLEMENTARY,
+    val enableDualAliveFlow: Boolean = true,
+    val accentSpecialEffectMode: AccentSpecialEffectMode = AccentSpecialEffectMode.FULL_SUITE_2K,
+    val customPrimaryAccentHex: String = "#35C5F4",
+    val customSecondaryAccentHex: String = "#A855F7",
     val inkPrimary: Color = InkPrimary,
     val inkSecondary: Color = InkSecondary,
     val inkTertiary: Color = InkTertiary,
@@ -91,7 +114,8 @@ data class LumaVisualConfig(
     val animationSpeedScale: Float = 1.0f,
     val cardSelectionEffect: CardSelectionEffect = CardSelectionEffect.GLOW_BORDER,
     val ambientEffectLevel: AmbientEffectLevel = AmbientEffectLevel.SUBTLE,
-    val tactileFeedbackMode: TactileFeedbackMode = TactileFeedbackMode.VISUAL,
+    val tactileFeedbackMode: TactileFeedbackMode = TactileFeedbackMode.SYNCED,
+    val hapticIntensityLevel: HapticIntensityLevel = HapticIntensityLevel.BALANCED,
     val loadingAnimationStyle: LoadingAnimationStyle = LoadingAnimationStyle.CIRCULAR,
     val windowOpenStyle: WindowOpenStyle = WindowOpenStyle.SLIDE,
     val heroBannerStyle: HeroBannerStyle = HeroBannerStyle.IMMERSIVE,
@@ -106,19 +130,36 @@ data class LumaVisualConfig(
     val animationExtravagance: AnimationExtravaganceLevel = AnimationExtravaganceLevel.ELEGANT,
     val thumbnailQualityMode: ThumbnailQualityMode = ThumbnailQualityMode.ULTRA_1440P,
     val thermalStepDownReason: String? = null,
+    val activeVisualPreset: VisualThemePreset = VisualThemePreset.ARCTIC_CRYSTAL,
+    val isLiquidGlassActive: Boolean = false,
+    val liquidGlassIntensity: Float = 0.78f,
+    val isCeramicMatteActive: Boolean = false,
+    val matteIntensity: Float = 0.68f,
 )
 
 val LocalLumaVisualConfig: ProvidableCompositionLocal<LumaVisualConfig> =
     staticCompositionLocalOf { LumaVisualConfig() }
 
+private val ZeroPhaseState = mutableFloatStateOf(0f)
+
+/**
+ * Shared 0..1 continuous chromatic phase read exclusively inside GPU draw blocks
+ * so dual-accent halos, borders, and pulses stay phase-locked at 120Hz without
+ * triggering parent recompositions.
+ */
+val LocalDualChromaticPhase: ProvidableCompositionLocal<State<Float>> =
+    staticCompositionLocalOf { ZeroPhaseState }
+
 fun resolveAccentColor(
     preset: GlobalAccentPreset,
     dynamicPosterAccent: Color = GlacialCyan,
     isLight: Boolean = false,
+    customPrimaryHex: String = "#35C5F4",
 ): Color = DynamicColorEngine.resolveDualAccentPair(
     preset = preset,
     dynamicPosterAccent = dynamicPosterAccent,
     isLight = isLight,
+    customPrimaryHex = customPrimaryHex,
 ).primary
 
 val LumaCineShapes = Shapes(
@@ -133,6 +174,7 @@ val LumaCineShapes = Shapes(
 fun LumaCineTheme(
     settings: UserPlayerSettings = UserPlayerSettings(),
     dynamicPosterAccent: Color = GlacialCyan,
+    dynamicSecondaryAccent: Color? = null,
     resolvedOverride: ResolvedPlayerSettings? = null,
     content: @Composable () -> Unit,
 ) {
@@ -141,12 +183,17 @@ fun LumaCineTheme(
     }
     val effective = resolved.effective
     val isLight = effective.themePolarity.isLight
+    val hapticEngine = rememberLumaHapticEngine()
 
     val dualPair = remember(
         effective.accentPreset,
         effective.secondaryAccentPreset,
         effective.enableDualPalette,
+        effective.customPrimaryAccentHex,
+        effective.customSecondaryAccentHex,
+        effective.dynamicHarmonyMode,
         dynamicPosterAccent,
+        dynamicSecondaryAccent,
         isLight,
     ) {
         DynamicColorEngine.resolveDualAccentPair(
@@ -155,22 +202,47 @@ fun LumaCineTheme(
             isLight = isLight,
             enableDualPalette = effective.enableDualPalette,
             secondaryPreset = effective.secondaryAccentPreset,
+            customPrimaryHex = effective.customPrimaryAccentHex,
+            customSecondaryHex = effective.customSecondaryAccentHex,
+            dynamicHarmonyMode = effective.dynamicHarmonyMode,
+            dynamicSecondaryOverride = dynamicSecondaryAccent,
         )
     }
-    val posterAccent = remember(effective.accentPreset, dynamicPosterAccent) {
+    val posterAccent = remember(
+        effective.accentPreset,
+        effective.customPrimaryAccentHex,
+        effective.dynamicHarmonyMode,
+        dynamicPosterAccent,
+    ) {
         DynamicColorEngine.resolveDualAccentPair(
             preset = effective.accentPreset,
             dynamicPosterAccent = dynamicPosterAccent,
             isLight = false,
+            customPrimaryHex = effective.customPrimaryAccentHex,
+            dynamicHarmonyMode = effective.dynamicHarmonyMode,
         ).primary
     }
-    val resolvedAccent = dualPair.primary
-    val onAccent = dualPair.onPrimary
+
+    val motionEnabled = effective.motionProfile != MotionProfile.INSTANT && !effective.reduceMotion
+    val resolvedAccent by animateColorAsState(
+        targetValue = dualPair.primary,
+        animationSpec = if (motionEnabled) tween(durationMillis = 360) else androidx.compose.animation.core.snap(),
+        label = "theme_primary_accent",
+    )
+    val resolvedSecondary by animateColorAsState(
+        targetValue = dualPair.secondaryGlow,
+        animationSpec = if (motionEnabled) tween(durationMillis = 420) else androidx.compose.animation.core.snap(),
+        label = "theme_secondary_accent",
+    )
+    val onAccent = if (resolvedAccent.luminance() > 0.44f) AbyssalObsidian else Color.White
+    val onSecondary = if (resolvedSecondary.luminance() > 0.44f) AbyssalObsidian else Color.White
+
     val canvasColor = remember(effective.backdropMode, dynamicPosterAccent, isLight) {
         DynamicColorEngine.resolveCanvasColor(effective.backdropMode, dynamicPosterAccent, isLight)
     }
-    val presetGradientOverride = remember(effective.activeVisualPreset, effective.backdropMode) {
-        if (effective.activeVisualPreset.backdropMode == effective.backdropMode) {
+    val presetGradientOverride = remember(effective.activeVisualPreset, effective.backdropMode, isLight) {
+        val canUseDarkGradient = !effective.activeVisualPreset.adaptivePolarity || !isLight
+        if (canUseDarkGradient && effective.activeVisualPreset.backdropMode == effective.backdropMode) {
             effective.activeVisualPreset.gradientStartHex to effective.activeVisualPreset.gradientEndHex
         } else {
             null
@@ -188,17 +260,26 @@ fun LumaCineTheme(
         DynamicColorEngine.resolveGlassSurfaceTint(effective.backdropMode, dynamicPosterAccent, isLight)
     }
 
-    val colorScheme = remember(dualPair, canvasColor, glassSurfaceTint, effective.backdropMode, isLight) {
+    val colorScheme = remember(
+        resolvedAccent,
+        onAccent,
+        resolvedSecondary,
+        onSecondary,
+        canvasColor,
+        glassSurfaceTint,
+        effective.backdropMode,
+        isLight,
+    ) {
         if (isLight) {
             lightColorScheme(
                 primary = resolvedAccent,
                 onPrimary = onAccent,
                 primaryContainer = resolvedAccent.copy(alpha = 0.14f),
                 onPrimaryContainer = resolvedAccent,
-                secondary = dualPair.secondaryGlow,
-                onSecondary = Color.White,
-                secondaryContainer = dualPair.secondaryGlow.copy(alpha = 0.14f),
-                onSecondaryContainer = dualPair.secondaryGlow,
+                secondary = resolvedSecondary,
+                onSecondary = onSecondary,
+                secondaryContainer = resolvedSecondary.copy(alpha = 0.14f),
+                onSecondaryContainer = resolvedSecondary,
                 background = canvasColor,
                 onBackground = InkDarkPrimary,
                 surface = PearlSurface,
@@ -221,10 +302,10 @@ fun LumaCineTheme(
                 onPrimary = onAccent,
                 primaryContainer = resolvedAccent.copy(alpha = 0.22f),
                 onPrimaryContainer = resolvedAccent,
-                secondary = dualPair.secondaryGlow,
-                onSecondary = if (dualPair.secondaryGlow.luminance() > 0.44f) AbyssalObsidian else Color.White,
-                secondaryContainer = dualPair.secondaryGlow.copy(alpha = 0.20f),
-                onSecondaryContainer = dualPair.secondaryGlow,
+                secondary = resolvedSecondary,
+                onSecondary = onSecondary,
+                secondaryContainer = resolvedSecondary.copy(alpha = 0.20f),
+                onSecondaryContainer = resolvedSecondary,
                 background = canvasColor,
                 onBackground = InkPrimary,
                 surface = surfaceHex,
@@ -264,7 +345,10 @@ fun LumaCineTheme(
 
     val visualConfig = remember(
         isLight,
-        dualPair,
+        resolvedAccent,
+        resolvedSecondary,
+        onAccent,
+        onSecondary,
         posterAccent,
         canvasColor,
         canvasGradient,
@@ -278,14 +362,20 @@ fun LumaCineTheme(
             isLight = isLight,
             themePolarity = effective.themePolarity,
             accentColor = resolvedAccent,
-            secondaryAccentColor = dualPair.secondaryGlow,
+            secondaryAccentColor = resolvedSecondary,
             posterAccentColor = posterAccent,
             onAccentColor = onAccent,
+            onSecondaryAccentColor = onSecondary,
             canvasColor = canvasColor,
             canvasGradientStart = canvasGradient.first,
             canvasGradientEnd = canvasGradient.second,
             glassSurfaceTint = glassSurfaceTint,
             dynamicSeedColor = dynamicPosterAccent,
+            dynamicHarmonyMode = effective.dynamicHarmonyMode,
+            enableDualAliveFlow = effective.enableDualAliveFlow,
+            accentSpecialEffectMode = effective.accentSpecialEffectMode,
+            customPrimaryAccentHex = effective.customPrimaryAccentHex,
+            customSecondaryAccentHex = effective.customSecondaryAccentHex,
             inkPrimary = if (isLight) InkDarkPrimary else InkPrimary,
             inkSecondary = if (isLight) InkDarkSecondary else InkSecondary,
             inkTertiary = if (isLight) InkDarkTertiary else InkTertiary,
@@ -326,6 +416,7 @@ fun LumaCineTheme(
             cardSelectionEffect = effective.cardSelectionEffect,
             ambientEffectLevel = effective.ambientEffectLevel,
             tactileFeedbackMode = effective.tactileFeedbackMode,
+            hapticIntensityLevel = effective.hapticIntensityLevel,
             loadingAnimationStyle = effective.loadingAnimationStyle,
             windowOpenStyle = effective.windowOpenStyle,
             heroBannerStyle = effective.heroBannerStyle,
@@ -340,10 +431,44 @@ fun LumaCineTheme(
             animationExtravagance = effective.animationExtravagance,
             thumbnailQualityMode = effective.thumbnailQualityMode,
             thermalStepDownReason = resolved.thermalStepDownReason,
+            activeVisualPreset = effective.activeVisualPreset,
+            isLiquidGlassActive = effective.activeVisualPreset == VisualThemePreset.LIQUID_GLASS,
+            liquidGlassIntensity = effective.liquidGlassIntensity,
+            isCeramicMatteActive = effective.activeVisualPreset == VisualThemePreset.MATTE_MINIMAL,
+            matteIntensity = effective.matteIntensity,
         )
     }
 
-    CompositionLocalProvider(LocalLumaVisualConfig provides visualConfig) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val shouldRunDualClock = lifecycleState.isAtLeast(Lifecycle.State.STARTED) &&
+        !effective.reduceMotion &&
+        effective.motionProfile != MotionProfile.INSTANT &&
+        (effective.enableDualAliveFlow || effective.accentSpecialEffectMode != AccentSpecialEffectMode.NONE) &&
+        effective.enableGpuShaders
+
+    val dualPhaseState: State<Float> = if (shouldRunDualClock) {
+        val cycleDurationMs = (6400f / effective.animationSpeedScale.coerceIn(0.6f, 1.6f))
+            .toInt()
+            .coerceIn(3600, 9600)
+        val infinite = rememberInfiniteTransition(label = "dual_chromatic_clock")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = cycleDurationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "dual_chromatic_phase",
+        )
+    } else {
+        ZeroPhaseState
+    }
+
+    CompositionLocalProvider(
+        LocalLumaVisualConfig provides visualConfig,
+        LocalLumaHapticEngine provides hapticEngine,
+        LocalDualChromaticPhase provides dualPhaseState,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,

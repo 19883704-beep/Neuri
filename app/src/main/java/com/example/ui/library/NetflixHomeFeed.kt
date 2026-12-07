@@ -83,12 +83,17 @@ import com.example.core.util.CatalogGrouper
 import com.example.core.util.FormatUtils
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
+import com.example.ui.components.lumaAnamorphicAccentSweep
+import com.example.ui.components.lumaDualChromaticBorder
+import com.example.ui.components.lumaPrismaticTapRipple
 import com.example.ui.components.lumaSpecularSheen
 import com.example.ui.components.lumaStaggeredEntrance
 import com.example.ui.theme.AbyssalObsidian
 import com.example.ui.theme.InkDarkPrimary
 import com.example.ui.theme.InkDarkSecondary
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import com.example.ui.theme.PearlCanvas
 import com.example.ui.theme.PearlSurface
@@ -429,6 +434,7 @@ private fun NetflixHeroBillboard(
     onInfoClick: () -> Unit,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
+    val hapticEngine = LocalLumaHapticEngine.current
     val accent = visualConfig.accentColor
     val primaryTarget = remember(title) { title.primaryPlayableVideo }
 
@@ -477,6 +483,8 @@ private fun NetflixHeroBillboard(
                     scaleX = scale
                     scaleY = scale
                 }
+                .lumaDualChromaticBorder(cornerRadius = 28.dp, strokeWidth = 1.2.dp)
+                .lumaAnamorphicAccentSweep(cornerRadius = 28.dp)
                 .clip(heroShape)
                 .clickable(
                     interactionSource = interactionSource,
@@ -628,10 +636,14 @@ private fun NetflixHeroBillboard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Button(
-                            onClick = onPlayClick,
+                            onClick = {
+                                hapticEngine?.perform(LumaHapticEvent.PRIMARY_ACTION, visualConfig)
+                                onPlayClick()
+                            },
                             modifier = Modifier
                                 .weight(1.15f)
                                 .height(48.dp)
+                                .lumaPrismaticTapRipple(cornerRadius = 14.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .lumaSpecularSheen(
                                     accentColor = Color.White,
@@ -662,8 +674,12 @@ private fun NetflixHeroBillboard(
                             modifier = Modifier
                                 .weight(0.85f)
                                 .height(48.dp)
+                                .lumaPrismaticTapRipple(cornerRadius = 14.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onInfoClick)
+                                .clickable {
+                                    hapticEngine?.perform(LumaHapticEvent.WINDOW_OPEN, visualConfig)
+                                    onInfoClick()
+                                }
                                 .testTag("hero_info_button"),
                             shape = RoundedCornerShape(14.dp),
                             color = visualConfig.subtleSurfaceFill,

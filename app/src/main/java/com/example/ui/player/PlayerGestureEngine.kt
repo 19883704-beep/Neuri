@@ -70,7 +70,9 @@ import com.example.core.model.UserPlayerSettings
 import com.example.core.util.FormatUtils
 import com.example.ui.components.LumaEnhancedIcon
 import com.example.ui.components.lumaSpecularSheen
+import com.example.ui.theme.LocalLumaHapticEngine
 import com.example.ui.theme.LocalLumaVisualConfig
+import com.example.ui.theme.LumaHapticEvent
 import com.example.ui.theme.LumaTransitions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -136,9 +138,12 @@ internal fun UnifiedPlayerGestureLayer(
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val hapticEngine = LocalLumaHapticEngine.current
+    val visualConfig = LocalLumaVisualConfig.current
     val coroutineScope = rememberCoroutineScope()
 
     val latestSettings by rememberUpdatedState(settings)
+    val latestVisualConfig by rememberUpdatedState(visualConfig)
     val latestBoxWidth by rememberUpdatedState(boxWidthPx)
     val latestBoxHeight by rememberUpdatedState(boxHeightPx)
     val latestDurationMs by rememberUpdatedState(durationMs)
@@ -168,11 +173,16 @@ internal fun UnifiedPlayerGestureLayer(
     var accumulatedSeekDeltaMs by remember(videoUri) { mutableLongStateOf(0L) }
     var pendingSingleTapJob by remember(videoUri) { mutableStateOf<Job?>(null) }
 
-    fun fireHaptic(heavy: Boolean = false) {
+    fun fireHaptic(event: LumaHapticEvent, heavy: Boolean = false) {
         if (latestSettings.enablePlayerHaptics) {
-            haptic.performHapticFeedback(
-                if (heavy) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
-            )
+            val engine = hapticEngine
+            if (engine != null) {
+                engine.perform(event, latestVisualConfig)
+            } else {
+                haptic.performHapticFeedback(
+                    if (heavy) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                )
+            }
         }
     }
 
@@ -232,7 +242,7 @@ internal fun UnifiedPlayerGestureLayer(
                             if (event == null) {
                                 if (latestSettings.enableHoldSpeedGesture) {
                                     phase = PointerPhase.HOLD_SPEED
-                                    fireHaptic(heavy = true)
+                                    fireHaptic(LumaHapticEvent.PRIMARY_ACTION, heavy = true)
                                     latestOnHoldSpeedStart()
                                 } else {
                                     phase = PointerPhase.CANCELLED
@@ -285,7 +295,7 @@ internal fun UnifiedPlayerGestureLayer(
                                         accumulatedSeekDeltaMs = 0L
                                         val nextPlaying = !latestIsPlaying
                                         latestOnDoubleTapPlayPause()
-                                        fireHaptic(heavy = false)
+                                        fireHaptic(LumaHapticEvent.CARD_SELECT, heavy = false)
                                         latestOnHudStateChange(
                                             GestureHudType.PLAY_PAUSE,
                                             0f,
@@ -306,7 +316,7 @@ internal fun UnifiedPlayerGestureLayer(
                                         val dur = latestDurationMs.coerceAtLeast(0L)
                                         val previewTarget = (latestPositionMs + signedDelta).coerceIn(0L, dur)
                                         latestOnDoubleTapSeek(signedDelta)
-                                        fireHaptic(heavy = false)
+                                        fireHaptic(LumaHapticEvent.CARD_SELECT, heavy = false)
                                         latestOnHudStateChange(
                                             GestureHudType.SEEK,
                                             0f,
@@ -341,7 +351,7 @@ internal fun UnifiedPlayerGestureLayer(
                                 val s = latestSettings
                                 phase = if (abs(dx) > abs(dy)) {
                                     if (s.enableSeekDragGesture) {
-                                        fireHaptic(heavy = false)
+                                        fireHaptic(LumaHapticEvent.SLIDER_DETENT, heavy = false)
                                         PointerPhase.DRAG_SEEK
                                     } else {
                                         PointerPhase.CANCELLED
@@ -468,7 +478,7 @@ internal fun UnifiedPlayerGestureLayer(
 
                             PointerPhase.DRAG_SEEK -> {
                                 latestOnSeekDragCommit(dragSeekTargetMs)
-                                fireHaptic(heavy = false)
+                                fireHaptic(LumaHapticEvent.CARD_SELECT, heavy = false)
                                 latestOnHudStateChange(GestureHudType.NONE, 0f, 0L, 0L, latestIsPlaying)
                             }
 
@@ -484,7 +494,7 @@ internal fun UnifiedPlayerGestureLayer(
                             PointerPhase.PINCH_ZOOM -> {
                                 if (!latestTunneling && latestPinchZoom < 1.06f) {
                                     latestOnPinchZoom(1.0f)
-                                    fireHaptic(heavy = false)
+                                    fireHaptic(LumaHapticEvent.CARD_SELECT, heavy = false)
                                     latestOnHudStateChange(
                                         GestureHudType.ZOOM,
                                         1.0f,

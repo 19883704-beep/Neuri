@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -9,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -19,6 +21,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,9 +54,17 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -58,10 +72,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AnimationExtravaganceLevel
 import com.example.core.model.AppBackdropMode
 import com.example.core.model.LoadingAnimationStyle
 import com.example.core.model.MotionProfile
+import com.example.core.model.TactileFeedbackMode
+import com.example.ui.theme.LocalDualChromaticPhase
 import com.example.ui.theme.LocalLumaVisualConfig
 import com.example.ui.theme.LumaTransitions
 import kotlinx.coroutines.delay
@@ -217,6 +234,176 @@ fun Modifier.lumaSpecularSheen(
 }
 
 /**
+ * AGSL procedural ceramic micro-grain shader (Android 13+ / API 33+).
+ * Renders fine, non-repeating mineral grain strictly inside matte surfaces without affecting text sharpness.
+ */
+private const val CERAMIC_MATTE_GRAIN_AGSL = """
+    uniform float intensity;
+    uniform float isLight;
+    half4 main(float2 coord) {
+        float2 cell = floor(coord * 0.90);
+        float n = fract(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453);
+        float signedNoise = n - 0.5;
+        float lum = (signedNoise > 0.0)
+            ? (isLight > 0.5 ? 0.98 : 0.86)
+            : (isLight > 0.5 ? 0.42 : 0.05);
+        float alpha = abs(signedNoise) * 2.0 * intensity * (isLight > 0.5 ? 0.058 : 0.072);
+        return half4(lum * alpha, lum * alpha, lum * alpha, alpha);
+    }
+"""
+
+private val fallbackCeramicGrainDarkBrush: ShaderBrush by lazy { createCeramicTileBrush(isLight = false) }
+private val fallbackCeramicGrainLightBrush: ShaderBrush by lazy { createCeramicTileBrush(isLight = true) }
+
+private fun createCeramicTileBrush(isLight: Boolean): ShaderBrush {
+    val size = 64
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            val hash = ((x * 374761393 + y * 668265263) xor 0x5bd1e995) * 1274126177
+            val n = ((hash ushr 24) and 0xFF) / 255f
+            val signedNoise = n - 0.5f
+            val baseColor = when {
+                signedNoise > 0f && isLight -> Color.White
+                signedNoise > 0f -> Color(0xFFDDE5EE)
+                isLight -> Color(0xFF475569)
+                else -> Color.Black
+            }
+            val a = (kotlin.math.abs(signedNoise) * 2f * 0.068f).coerceIn(0f, 0.08f)
+            pixels[y * size + x] = baseColor.copy(alpha = a).toArgb()
+        }
+    }
+    bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+    return ShaderBrush(ImageShader(bitmap.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+}
+
+/**
+ * Draws subtle kiln-fired ceramic micro-grain texture on matte surfaces when `isCeramicMatteActive` is true.
+ */
+fun Modifier.lumaCeramicMatteGrain(
+    intensity: Float? = null,
+    enabled: Boolean? = null,
+): Modifier = composed {
+    val visualConfig = LocalLumaVisualConfig.current
+    val active = enabled ?: visualConfig.isCeramicMatteActive
+    val effectiveIntensity = (intensity ?: visualConfig.matteIntensity).coerceIn(0f, 1f)
+    if (!active || effectiveIntensity <= 0.01f) return@composed this
+
+    val isLight = visualConfig.isLight
+    val useAgsl = visualConfig.enableGpuShaders && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    val agslBrush = remember(useAgsl, effectiveIntensity, isLight) {
+        if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val shader = RuntimeShader(CERAMIC_MATTE_GRAIN_AGSL).apply {
+                    setFloatUniform("intensity", effectiveIntensity)
+                    setFloatUniform("isLight", if (isLight) 1f else 0f)
+                }
+                ShaderBrush(shader)
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    val fallbackBrush = if (isLight) fallbackCeramicGrainLightBrush else fallbackCeramicGrainDarkBrush
+    val fallbackAlpha = (0.35f + effectiveIntensity * 0.65f).coerceIn(0f, 1f)
+
+    this.drawWithContent {
+        drawContent()
+        if (agslBrush != null) {
+            drawRect(brush = agslBrush)
+        } else {
+            drawRect(brush = fallbackBrush, alpha = fallbackAlpha)
+        }
+    }
+}
+
+/**
+ * Exclusive Liquid Glass tactile pulse: compresses smoothly on press, springs back with fluid elasticity,
+ * and blooms a brief optical prism reflection across the surface.
+ * Respects `reduceMotion` and `MotionProfile.INSTANT`.
+ */
+fun Modifier.lumaLiquidTouchPulse(
+    isPressed: Boolean,
+    accentColor: Color? = null,
+    cornerRadius: Dp = 18.dp,
+    enabled: Boolean? = null,
+): Modifier = composed {
+    val visualConfig = LocalLumaVisualConfig.current
+    val active = (enabled ?: visualConfig.isLiquidGlassActive) &&
+        !visualConfig.reduceMotion &&
+        visualConfig.motionProfile != MotionProfile.INSTANT
+
+    if (!active) return@composed this
+
+    val intensity = visualConfig.liquidGlassIntensity.coerceIn(0f, 1f)
+    val scaleAmount = 0.945f + (1f - intensity) * 0.02f
+    val stretchX by animateFloatAsState(
+        targetValue = if (isPressed) scaleAmount * 1.014f else 1f,
+        animationSpec = spring(
+            dampingRatio = if (isPressed) 0.85f else 0.52f,
+            stiffness = if (isPressed) 900f else 420f,
+        ),
+        label = "liquid_pulse_scale_x",
+    )
+    val stretchY by animateFloatAsState(
+        targetValue = if (isPressed) scaleAmount else 1f,
+        animationSpec = spring(
+            dampingRatio = if (isPressed) 0.85f else 0.50f,
+            stiffness = if (isPressed) 900f else 400f,
+        ),
+        label = "liquid_pulse_scale_y",
+    )
+    val bloomAlpha by animateFloatAsState(
+        targetValue = if (isPressed) (0.16f + intensity * 0.16f) else 0f,
+        animationSpec = tween(durationMillis = if (isPressed) 90 else 260),
+        label = "liquid_pulse_bloom",
+    )
+    val resolvedAccent = accentColor ?: visualConfig.accentColor
+
+    this
+        .graphicsLayer {
+            scaleX = stretchX
+            scaleY = stretchY
+        }
+        .drawWithContent {
+            drawContent()
+            if (bloomAlpha > 0.005f) {
+                val radiusPx = cornerRadius.toPx()
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = bloomAlpha),
+                            resolvedAccent.copy(alpha = bloomAlpha * 0.55f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.35f, size.height * 0.25f),
+                        radius = size.maxDimension * 0.88f,
+                    ),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                )
+            }
+        }
+}
+
+fun Modifier.lumaLiquidTouchPulse(
+    interactionSource: InteractionSource,
+    accentColor: Color? = null,
+    cornerRadius: Dp = 18.dp,
+    enabled: Boolean? = null,
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    this.lumaLiquidTouchPulse(
+        isPressed = isPressed,
+        accentColor = accentColor,
+        cornerRadius = cornerRadius,
+        enabled = enabled,
+    )
+}
+
+/**
  * Staggered entrance reveal for poster cards and summary tiles.
  * Respects `AnimationExtravaganceLevel` and `MotionProfile`, and caps delay at index 8
  * so deep scrolling never stalls.
@@ -226,7 +413,8 @@ fun Modifier.lumaStaggeredEntrance(
 ): Modifier = composed {
     val visualConfig = LocalLumaVisualConfig.current
     val shouldAnimate = visualConfig.motionProfile != MotionProfile.INSTANT &&
-        visualConfig.animationExtravagance.ordinal >= AnimationExtravaganceLevel.ELEGANT.ordinal
+        (visualConfig.animationExtravagance.ordinal >= AnimationExtravaganceLevel.ELEGANT.ordinal ||
+            visualConfig.isLiquidGlassActive)
 
     if (!shouldAnimate) return@composed this
 
@@ -237,20 +425,34 @@ fun Modifier.lumaStaggeredEntrance(
         if (cappedIndex > 0) {
             delay(cappedIndex * 24L)
         }
+        val damping = when {
+            visualConfig.isLiquidGlassActive && !visualConfig.reduceMotion -> 0.64f
+            visualConfig.isCeramicMatteActive -> 1.0f
+            visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT -> 0.72f
+            else -> 0.84f
+        }
         progress.animateTo(
             targetValue = 1f,
             animationSpec = LumaTransitions.floatSpec(
                 config = visualConfig,
-                baseMs = 260,
-                dampingRatio = if (visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT) 0.72f else 0.84f,
-                stiffness = 380f,
+                baseMs = if (visualConfig.isCeramicMatteActive) 180 else 260,
+                dampingRatio = damping,
+                stiffness = if (visualConfig.isLiquidGlassActive) 360f else 380f,
             ),
         )
     }
 
     val p = progress.value
-    val startScale = if (visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT) 0.93f else 0.97f
-    val startOffset = if (visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT) 22f else 10f
+    val startScale = when {
+        visualConfig.isLiquidGlassActive -> 0.91f
+        visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT -> 0.93f
+        else -> 0.97f
+    }
+    val startOffset = when {
+        visualConfig.isLiquidGlassActive -> 20f
+        visualConfig.animationExtravagance == AnimationExtravaganceLevel.EXTRAVAGANT -> 22f
+        else -> 10f
+    }
 
     this.graphicsLayer {
         alpha = p.coerceIn(0f, 1f)
@@ -397,4 +599,237 @@ fun LumaLoadingIndicator(
         }
     }
 }
+
+private const val ANAMORPHIC_DUAL_FLARE_AGSL = """
+    uniform float2 resolution;
+    uniform float phase;
+    uniform float4 primaryColor;
+    uniform float4 secondaryColor;
+    half4 main(float2 coord) {
+        float2 uv = coord / max(resolution, float2(1.0, 1.0));
+        float sweep = -0.35 + phase * 1.70;
+        float diag = (uv.x * 0.82 + uv.y * 0.18) - sweep;
+        float core = exp(-diag * diag * 78.0);
+        float streak = exp(-abs(uv.y - 0.14) * 18.0) * exp(-diag * diag * 26.0);
+        float intensity = clamp(core * 0.24 + streak * 0.20, 0.0, 0.38);
+        float blendT = clamp(uv.x * 0.65 + sin(phase * 6.28318) * 0.2 + 0.15, 0.0, 1.0);
+        half4 tint = mix(half4(primaryColor), half4(secondaryColor), half(blendT));
+        return half4(tint.rgb * half(intensity), half(intensity));
+    }
+"""
+
+/**
+ * Draws a living dual-chromatic border rim syncing primary and secondary accents
+ * via the shared 120Hz phase clock (zero parent recompositions).
+ */
+fun Modifier.lumaDualChromaticBorder(
+    cornerRadius: Dp = 20.dp,
+    strokeWidth: Dp = 1.4.dp,
+    enabled: Boolean? = null,
+): Modifier = composed {
+    val visualConfig = LocalLumaVisualConfig.current
+    val dualModeActive = visualConfig.enableDualPalette &&
+        (visualConfig.enableDualAliveFlow ||
+            visualConfig.accentSpecialEffectMode == com.example.core.model.AccentSpecialEffectMode.DUAL_AURORA ||
+            visualConfig.accentSpecialEffectMode == com.example.core.model.AccentSpecialEffectMode.FULL_SUITE_2K)
+    val active = (enabled ?: dualModeActive) &&
+        !visualConfig.reduceMotion &&
+        visualConfig.motionProfile != MotionProfile.INSTANT &&
+        !visualConfig.isCeramicMatteActive
+
+    if (!active) return@composed this
+
+    val phaseState = com.example.ui.theme.LocalDualChromaticPhase.current
+    val primary = visualConfig.accentColor
+    val secondary = visualConfig.secondaryAccentColor
+
+    this.drawWithContent {
+        drawContent()
+        val p = phaseState.value
+        val angle = p * 2f * kotlin.math.PI.toFloat()
+        val dx = kotlin.math.cos(angle) * size.width * 0.42f
+        val dy = kotlin.math.sin(angle) * size.height * 0.42f
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val rPx = cornerRadius.toPx()
+        val sPx = strokeWidth.toPx()
+        val breathAlpha = (0.36f + 0.18f * kotlin.math.sin(angle)).coerceIn(0.22f, 0.62f)
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    primary.copy(alpha = breathAlpha),
+                    Color.White.copy(alpha = breathAlpha * 0.52f),
+                    secondary.copy(alpha = breathAlpha),
+                    primary.copy(alpha = breathAlpha * 0.65f),
+                ),
+                start = Offset(cx - dx, cy - dy),
+                end = Offset(cx + dx, cy + dy),
+            ),
+            cornerRadius = CornerRadius(rPx, rPx),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = sPx),
+        )
+    }
+}
+
+/**
+ * Cinema-grade >2K anamorphic dual-accent flare rendered with AGSL RuntimeShader on API 33+
+ * and smooth linear-gradient fallback on API 24-32.
+ */
+fun Modifier.lumaAnamorphicAccentSweep(
+    cornerRadius: Dp = 20.dp,
+    enabled: Boolean? = null,
+): Modifier = composed {
+    val visualConfig = LocalLumaVisualConfig.current
+    val mode = visualConfig.accentSpecialEffectMode
+    val modeEnabled = mode == com.example.core.model.AccentSpecialEffectMode.ANAMORPHIC_FLARE ||
+        mode == com.example.core.model.AccentSpecialEffectMode.FULL_SUITE_2K
+    val active = (enabled ?: modeEnabled) &&
+        !visualConfig.reduceMotion &&
+        visualConfig.enableGpuShaders &&
+        visualConfig.motionProfile != MotionProfile.INSTANT &&
+        !visualConfig.isCeramicMatteActive
+
+    if (!active) return@composed this
+
+    val phaseState = com.example.ui.theme.LocalDualChromaticPhase.current
+    val primary = visualConfig.accentColor
+    val secondary = visualConfig.secondaryAccentColor
+
+    val shader = remember(active) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(ANAMORPHIC_DUAL_FLARE_AGSL) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    this.drawWithContent {
+        drawContent()
+        val p = phaseState.value
+        val rPx = cornerRadius.toPx()
+        if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && size.width > 1f && size.height > 1f) {
+            shader.setFloatUniform("resolution", size.width, size.height)
+            shader.setFloatUniform("phase", p)
+            shader.setFloatUniform("primaryColor", primary.red, primary.green, primary.blue, 1f)
+            shader.setFloatUniform("secondaryColor", secondary.red, secondary.green, secondary.blue, 1f)
+            drawRoundRect(
+                brush = ShaderBrush(shader),
+                cornerRadius = CornerRadius(rPx, rPx),
+            )
+        } else {
+            val beamX = size.width * (-0.3f + p * 1.6f)
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        primary.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.12f),
+                        secondary.copy(alpha = 0.14f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(beamX - size.width * 0.22f, 0f),
+                    end = Offset(beamX + size.width * 0.22f, size.height),
+                ),
+                cornerRadius = CornerRadius(rPx, rPx),
+            )
+        }
+    }
+}
+
+/**
+ * Expanding dual-chromatic prismatic optical ripple originating from the exact touch coordinate
+ * and synchronized with the active AnimationCurvePreset & AnimationSpeedPreset.
+ */
+fun Modifier.lumaPrismaticTapRipple(
+    cornerRadius: Dp = 18.dp,
+    enabled: Boolean? = null,
+): Modifier = composed {
+    val visualConfig = LocalLumaVisualConfig.current
+    val effectAllowed = visualConfig.accentSpecialEffectMode == com.example.core.model.AccentSpecialEffectMode.PRISMATIC_RIPPLE ||
+        visualConfig.accentSpecialEffectMode == com.example.core.model.AccentSpecialEffectMode.FULL_SUITE_2K
+    val visualTactileAllowed = visualConfig.tactileFeedbackMode == com.example.core.model.TactileFeedbackMode.VISUAL ||
+        visualConfig.tactileFeedbackMode == com.example.core.model.TactileFeedbackMode.SYNCED
+    val active = (enabled ?: (effectAllowed || visualTactileAllowed)) &&
+        !visualConfig.reduceMotion &&
+        visualConfig.motionProfile != MotionProfile.INSTANT
+
+    if (!active) return@composed this
+
+    val tapCenterState = remember { mutableStateOf(Offset.Unspecified) }
+    val rippleCounter = remember { mutableIntStateOf(0) }
+    val progress = remember { Animatable(1f) }
+
+    LaunchedEffect(rippleCounter.intValue) {
+        if (rippleCounter.intValue > 0) {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = LumaTransitions.floatSpec(
+                    config = visualConfig,
+                    baseMs = 380,
+                    dampingRatio = 0.72f,
+                    stiffness = 340f,
+                ),
+            )
+        }
+    }
+
+    val primary = visualConfig.accentColor
+    val secondary = visualConfig.secondaryAccentColor
+
+    this
+        .pointerInput(active) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.firstOrNull { it.pressed && !it.previousPressed }
+                    if (down != null) {
+                        tapCenterState.value = down.position
+                        rippleCounter.intValue += 1
+                    }
+                }
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            val p = progress.value
+            val origin = tapCenterState.value
+            if (p in 0.001f..0.995f && origin != Offset.Unspecified) {
+                val fade = (1f - p).coerceIn(0f, 1f)
+                val maxR = size.maxDimension * 0.95f
+                val currentR = (12.dp.toPx() + maxR * p).coerceAtLeast(1f)
+                val rPx = cornerRadius.toPx()
+                val ringWidth = (3.5.dp.toPx() * (0.45f + fade * 0.55f)).coerceAtLeast(1f)
+
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            primary.copy(alpha = 0.24f * fade),
+                            secondary.copy(alpha = 0.28f * fade),
+                            Color.White.copy(alpha = 0.16f * fade),
+                            Color.Transparent,
+                        ),
+                        center = origin,
+                        radius = currentR,
+                    ),
+                    cornerRadius = CornerRadius(rPx, rPx),
+                )
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            primary.copy(alpha = 0.42f * fade),
+                            secondary.copy(alpha = 0.42f * fade),
+                            primary.copy(alpha = 0.42f * fade),
+                        ),
+                        center = origin,
+                    ),
+                    radius = currentR * 0.72f,
+                    center = origin,
+                    style = Stroke(width = ringWidth),
+                )
+            }
+        }
+}
+
 

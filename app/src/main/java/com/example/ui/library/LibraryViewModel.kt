@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.model.AccentSpecialEffectMode
 import com.example.core.model.AiMetadataMode
 import com.example.core.model.AmbientEffectLevel
 import com.example.core.model.AnimationCurvePreset
@@ -21,8 +22,10 @@ import com.example.core.model.CatalogTitle
 import com.example.core.model.ContinueWatchingEntry
 import com.example.core.model.DecoderPreference
 import com.example.core.model.DeviceLiveTelemetry
+import com.example.core.model.DynamicColorHarmonyMode
 import com.example.core.model.FrameRateMatchMode
 import com.example.core.model.GlobalAccentPreset
+import com.example.core.model.HapticIntensityLevel
 import com.example.core.model.HeroBannerStyle
 import com.example.core.model.LibraryTab
 import com.example.core.model.LinkedFolder
@@ -516,6 +519,26 @@ class LibraryViewModel(
         viewModelScope.launch { preferences.updateSecondaryAccentPreset(preset) }
     }
 
+    fun updateCustomPrimaryAccentHex(hex: String) {
+        viewModelScope.launch { preferences.updateCustomPrimaryAccentHex(hex) }
+    }
+
+    fun updateCustomSecondaryAccentHex(hex: String) {
+        viewModelScope.launch { preferences.updateCustomSecondaryAccentHex(hex) }
+    }
+
+    fun updateDynamicHarmonyMode(mode: DynamicColorHarmonyMode) {
+        viewModelScope.launch { preferences.updateDynamicHarmonyMode(mode) }
+    }
+
+    fun updateEnableDualAliveFlow(enabled: Boolean) {
+        viewModelScope.launch { preferences.updateEnableDualAliveFlow(enabled) }
+    }
+
+    fun updateAccentSpecialEffectMode(mode: AccentSpecialEffectMode) {
+        viewModelScope.launch { preferences.updateAccentSpecialEffectMode(mode) }
+    }
+
     fun updateGlassBlurDp(dp: Int) {
         viewModelScope.launch { preferences.updateGlassBlurDp(dp) }
     }
@@ -554,6 +577,14 @@ class LibraryViewModel(
 
     fun updateHaloOnlyOnSelected(onlySelected: Boolean) {
         viewModelScope.launch { preferences.updateHaloOnlyOnSelected(onlySelected) }
+    }
+
+    fun updateLiquidGlassIntensity(intensity: Float) {
+        viewModelScope.launch { preferences.updateLiquidGlassIntensity(intensity) }
+    }
+
+    fun updateMatteIntensity(intensity: Float) {
+        viewModelScope.launch { preferences.updateMatteIntensity(intensity) }
     }
 
     fun updateAllCornerRadiiPreset(dp: Int) {
@@ -626,6 +657,10 @@ class LibraryViewModel(
 
     fun updateTactileFeedbackMode(mode: TactileFeedbackMode) {
         viewModelScope.launch { preferences.updateTactileFeedbackMode(mode) }
+    }
+
+    fun updateHapticIntensityLevel(level: HapticIntensityLevel) {
+        viewModelScope.launch { preferences.updateHapticIntensityLevel(level) }
     }
 
     fun updateLoadingAnimationStyle(style: LoadingAnimationStyle) {
