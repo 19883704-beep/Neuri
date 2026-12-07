@@ -404,10 +404,18 @@ fun LibraryScreen(
             video = targetVideo,
             settings = state.settings,
             hasSafWriteAccess = state.editingHasSafWrite,
+            seriesEpisodeCount = state.editingSeriesEpisodeCount,
             lookupState = state.metadataLookupState,
+            coverLookupState = state.coverLookupState,
             onDismiss = viewModel::closeMetadataEditor,
-            onLookup = viewModel::lookupMetadataForEditor,
+            onLookup = { allowAi, editorContext ->
+                viewModel.lookupMetadataForEditor(allowAi = allowAi, editorContext = editorContext)
+            },
+            onLookupCovers = { allowAi, editorContext ->
+                viewModel.lookupCoversForEditor(allowAi = allowAi, editorContext = editorContext)
+            },
             onResetLookup = viewModel::resetMetadataLookupState,
+            onResetCoverLookup = viewModel::resetCoverLookupState,
             onSave = viewModel::saveVideoMetadata,
             onRequestRelinkFolder = { folderPicker.launch(null) },
         )

@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.net.Uri
 import com.example.core.model.AiMetadataMode
 import com.example.core.model.DailyWatchStat
+import com.example.core.model.EditorLookupContext
 import com.example.core.model.LinkedFolder
 import com.example.core.model.LiveWatchSession
 import com.example.core.model.MediaCategory
@@ -30,7 +31,9 @@ import com.example.data.local.TitleWatchStatEntity
 import com.example.data.local.VideoEntryEntity
 import com.example.data.local.VideoWithProgressTuple
 import com.example.data.local.WatchStatEntity
+import com.example.sandbox.metadata.CoverSearchOutcome
 import com.example.sandbox.metadata.GeminiRestClient
+import com.example.sandbox.metadata.IdentifiedMetadataOutcome
 import com.example.sandbox.metadata.MetadataAgentOrchestrator
 import com.example.sandbox.storage.FolderScannerSandbox
 import com.example.sandbox.storage.SafFileManagerSandbox
@@ -396,6 +399,7 @@ class MediaLibraryRepository(
             sidecarSubtitleUri = prev.sidecarSubtitleUri ?: fresh.sidecarSubtitleUri,
             sidecarSubtitleMime = prev.sidecarSubtitleMime ?: fresh.sidecarSubtitleMime,
             detectedCategory = prev.detectedCategory ?: fresh.detectedCategory,
+            posterRemoteUrl = fresh.posterRemoteUrl?.takeIf { it.isNotBlank() } ?: prev.posterRemoteUrl,
         )
         val keepPrevRich = prev.isMetadataLocked ||
             (fresh.metadataSource != MetadataSource.NFO.name &&
@@ -411,7 +415,7 @@ class MediaLibraryRepository(
                 episodeNumber = prev.episodeNumber,
                 releaseYear = prev.releaseYear,
                 genres = prev.genres,
-                posterRemoteUrl = prev.posterRemoteUrl,
+                posterRemoteUrl = prev.posterRemoteUrl ?: base.posterRemoteUrl,
                 metadataSource = prev.metadataSource,
                 identificationConfidence = prev.identificationConfidence,
                 isMetadataLocked = prev.isMetadataLocked,
@@ -448,6 +452,39 @@ class MediaLibraryRepository(
         )
     }
 
+    suspend fun identifyVideoMetadataWithCovers(
+        video: VideoItem,
+        settings: UserPlayerSettings,
+        allowAi: Boolean,
+        editorContext: EditorLookupContext? = null,
+        onStage: (String) -> Unit = {},
+    ): SandboxResult<IdentifiedMetadataOutcome> {
+        return metadataOrchestrator.identifyVideoWithCovers(
+            video = video,
+            settings = settings,
+            allowAi = allowAi,
+            audioLanguages = emptyList(),
+            editorContext = editorContext,
+            onStage = onStage,
+        )
+    }
+
+    suspend fun searchCoversForEditor(
+        video: VideoItem,
+        settings: UserPlayerSettings,
+        allowAi: Boolean,
+        editorContext: EditorLookupContext,
+        onStage: (String) -> Unit = {},
+    ): SandboxResult<CoverSearchOutcome> {
+        return metadataOrchestrator.searchCoversForEditing(
+            video = video,
+            settings = settings,
+            allowAi = allowAi,
+            editorContext = editorContext,
+            onStage = onStage,
+        )
+    }
+
     suspend fun saveEditedMetadata(
         draft: VideoMetadataDraft,
         syncNfo: Boolean,
@@ -461,7 +498,7 @@ class MediaLibraryRepository(
         val cleanSynopsis = draft.synopsis.trim().takeIf { it.isNotBlank() }
         val cleanStudio = draft.studioOrAuthor.trim().takeIf { it.isNotBlank() }
         val cleanGenres = draft.genres.trim().takeIf { it.isNotBlank() }
-        val cleanPoster = draft.posterRemoteUrl?.trim()
+        val cleanPoster = draft.posterRemoteUrl?.trim()?.takeIf { it.isNotBlank() }
 
         supervisor.runIsolated(SandboxId.DATABASE) {
             dao.updateVideoRichMetadata(
@@ -483,11 +520,11 @@ class MediaLibraryRepository(
 
         val safResult = safFileManager.persistNfoAndOptionalRename(
             entry = entry,
-            draft = draft.copy(title = cleanTitle),
+            draft = draft.copy(title = cleanTitle, posterRemoteUrl = cleanPoster),
             writeNfo = syncNfo,
         )
 
-        return when (safResult) {
+        val effectiveUpdatedUri = when (safResult) {
             is SandboxResult.Success -> {
                 val saf = safResult.data
                 if (saf.renamedPhysically ||
@@ -509,7 +546,7 @@ class MediaLibraryRepository(
                         episodeNumber = draft.episodeNumber,
                         releaseYear = draft.releaseYear,
                         genres = cleanGenres,
-                        posterRemoteUrl = cleanPoster ?: entry.posterRemoteUrl,
+                        posterRemoteUrl = cleanPoster,
                         metadataSource = draft.source.name,
                         identificationConfidence = draft.confidence.coerceIn(0f, 1f),
                         isMetadataLocked = draft.lockManualEdits,
@@ -518,14 +555,36 @@ class MediaLibraryRepository(
                         dao.replaceRenamedVideoEntry(oldUri = entry.uri, updatedEntry = refreshedEntry)
                     }
                 }
-                SandboxResult.Success(
-                    SaveMetadataResult(
-                        updatedUri = saf.updatedUri,
-                        message = saf.message,
-                    ),
-                )
+                saf.updatedUri
             }
+            is SandboxResult.IsolatedFailure -> entry.uri
+        }
 
+        if (draft.applyCoverToSeries && draft.category != MediaCategory.MOVIES) {
+            supervisor.runIsolated(SandboxId.DATABASE) {
+                val allItems = dao.getAllVideosSnapshot().map { it.toDomainStub() }
+                val grouped = CatalogGrouper.buildCatalogTitles(allItems)
+                val matchingGroup = grouped.firstOrNull { group ->
+                    group.episodes.any { it.uri == effectiveUpdatedUri || it.uri == entry.uri }
+                }
+                val siblingUris = matchingGroup
+                    ?.episodes
+                    ?.map { it.uri }
+                    ?.filter { it != effectiveUpdatedUri }
+                    .orEmpty()
+                if (siblingUris.isNotEmpty()) {
+                    dao.updatePosterForUris(siblingUris, cleanPoster)
+                }
+            }
+        }
+
+        return when (safResult) {
+            is SandboxResult.Success -> SandboxResult.Success(
+                SaveMetadataResult(
+                    updatedUri = safResult.data.updatedUri,
+                    message = safResult.data.message,
+                ),
+            )
             is SandboxResult.IsolatedFailure -> SandboxResult.Success(
                 SaveMetadataResult(
                     updatedUri = entry.uri,

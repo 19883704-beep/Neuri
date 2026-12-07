@@ -130,7 +130,7 @@ interface LumaCineDao {
             episodeNumber = :episodeNumber,
             releaseYear = :releaseYear,
             genres = :genres,
-            posterRemoteUrl = COALESCE(:posterRemoteUrl, posterRemoteUrl),
+            posterRemoteUrl = :posterRemoteUrl,
             metadataSource = :metadataSource,
             identificationConfidence = :confidence,
             isMetadataLocked = :isLocked
@@ -152,6 +152,9 @@ interface LumaCineDao {
         confidence: Float,
         isLocked: Boolean,
     )
+
+    @Query("UPDATE video_entries SET posterRemoteUrl = :posterRemoteUrl WHERE uri IN (:uris)")
+    suspend fun updatePosterForUris(uris: List<String>, posterRemoteUrl: String?)
 
     @Query("UPDATE video_entries SET sidecarSubtitleUri = :subUri, sidecarSubtitleMime = :subMime WHERE uri = :videoUri")
     suspend fun updateSidecarSubtitle(videoUri: String, subUri: String?, subMime: String?)

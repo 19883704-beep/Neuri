@@ -20,9 +20,11 @@ import com.example.core.model.CardDensityMode
 import com.example.core.model.CardSelectionEffect
 import com.example.core.model.CatalogTitle
 import com.example.core.model.ContinueWatchingEntry
+import com.example.core.model.CoverLookupState
 import com.example.core.model.DecoderPreference
 import com.example.core.model.DeviceLiveTelemetry
 import com.example.core.model.DynamicColorHarmonyMode
+import com.example.core.model.EditorLookupContext
 import com.example.core.model.FrameRateMatchMode
 import com.example.core.model.GlobalAccentPreset
 import com.example.core.model.HapticIntensityLevel
@@ -123,7 +125,9 @@ data class LibraryUiState(
     val metadataCacheEntries: Int = 0,
     val editingVideo: VideoItem? = null,
     val editingHasSafWrite: Boolean = false,
+    val editingSeriesEpisodeCount: Int = 1,
     val metadataLookupState: MetadataLookupState = MetadataLookupState.Idle,
+    val coverLookupState: CoverLookupState = CoverLookupState.Idle,
 )
 
 private data class LibraryControlState(
@@ -150,6 +154,7 @@ private data class LibraryControlState(
     val editingVideo: VideoItem? = null,
     val editingHasSafWrite: Boolean = false,
     val metadataLookupState: MetadataLookupState = MetadataLookupState.Idle,
+    val coverLookupState: CoverLookupState = CoverLookupState.Idle,
 )
 
 class LibraryViewModel(
@@ -211,6 +216,11 @@ class LibraryViewModel(
         val activeCatalogTitle = controls.selectedTitleGroupKey?.let { key ->
             sortedCatalogTitles.firstOrNull { it.groupKey == key }
         }
+        val editingEpisodeCount = controls.editingVideo?.let { editing ->
+            sortedCatalogTitles.firstOrNull { group ->
+                group.episodes.any { it.uri == editing.uri }
+            }?.episodes?.size ?: 1
+        } ?: 1
 
         LibraryUiState(
             selectedTab = controls.tab,
@@ -245,7 +255,9 @@ class LibraryViewModel(
             metadataCacheEntries = controls.metadataCacheEntries,
             editingVideo = controls.editingVideo,
             editingHasSafWrite = controls.editingHasSafWrite,
+            editingSeriesEpisodeCount = editingEpisodeCount,
             metadataLookupState = controls.metadataLookupState,
+            coverLookupState = controls.coverLookupState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1099,6 +1111,7 @@ class LibraryViewModel(
                 editingVideo = video,
                 editingHasSafWrite = false,
                 metadataLookupState = MetadataLookupState.Idle,
+                coverLookupState = CoverLookupState.Idle,
             )
         }
         viewModelScope.launch {
@@ -1117,6 +1130,7 @@ class LibraryViewModel(
                 editingVideo = null,
                 editingHasSafWrite = false,
                 metadataLookupState = MetadataLookupState.Idle,
+                coverLookupState = CoverLookupState.Idle,
             )
         }
     }
@@ -1125,17 +1139,25 @@ class LibraryViewModel(
         controlState.update { it.copy(metadataLookupState = MetadataLookupState.Idle) }
     }
 
-    fun lookupMetadataForEditor(allowAi: Boolean) {
+    fun resetCoverLookupState() {
+        controlState.update { it.copy(coverLookupState = CoverLookupState.Idle) }
+    }
+
+    fun lookupMetadataForEditor(
+        allowAi: Boolean,
+        editorContext: EditorLookupContext? = null,
+    ) {
         val targetVideo = controlState.value.editingVideo ?: return
         val currentSettings = uiState.value.settings
         viewModelScope.launch {
             controlState.update {
                 it.copy(metadataLookupState = MetadataLookupState.Resolving("Analizando archivo y buscando coincidencia…"))
             }
-            val result = repository.identifyVideoMetadata(
+            val result = repository.identifyVideoMetadataWithCovers(
                 video = targetVideo,
                 settings = currentSettings,
                 allowAi = allowAi,
+                editorContext = editorContext,
                 onStage = { stage ->
                     controlState.update {
                         if (it.editingVideo?.uri == targetVideo.uri) {
@@ -1148,18 +1170,77 @@ class LibraryViewModel(
                 if (current.editingVideo?.uri != targetVideo.uri) return@update current
                 when (result) {
                     is SandboxResult.Success -> {
-                        val candidate = result.data
+                        val outcome = result.data
+                        val candidate = outcome.draft
                         val pct = (candidate.confidence * 100).toInt().coerceIn(0, 100)
+                        val coverNote = if (outcome.coverCandidates.isEmpty()) {
+                            " • Sin portada automática"
+                        } else {
+                            " • ${outcome.coverCandidates.size} portada(s)"
+                        }
                         current.copy(
                             metadataLookupState = MetadataLookupState.PreviewReady(
                                 candidate = candidate,
-                                note = "${candidate.source.label} • Confianza $pct%",
+                                note = "${candidate.source.label} • Confianza $pct%$coverNote",
+                                coverCandidates = outcome.coverCandidates,
                             ),
+                            coverLookupState = if (outcome.coverCandidates.isNotEmpty()) {
+                                CoverLookupState.Ready(
+                                    candidates = outcome.coverCandidates,
+                                    note = "${outcome.coverCandidates.size} portada(s) oficiales encontradas",
+                                )
+                            } else {
+                                current.coverLookupState
+                            },
                         )
                     }
 
                     is SandboxResult.IsolatedFailure -> {
                         current.copy(metadataLookupState = MetadataLookupState.Error(result.message))
+                    }
+                }
+            }
+        }
+    }
+
+    fun lookupCoversForEditor(
+        allowAi: Boolean,
+        editorContext: EditorLookupContext,
+    ) {
+        val targetVideo = controlState.value.editingVideo ?: return
+        val currentSettings = uiState.value.settings
+        viewModelScope.launch {
+            controlState.update {
+                it.copy(coverLookupState = CoverLookupState.Searching("Buscando portada original…"))
+            }
+            val result = repository.searchCoversForEditor(
+                video = targetVideo,
+                settings = currentSettings,
+                allowAi = allowAi,
+                editorContext = editorContext,
+                onStage = { stage ->
+                    controlState.update {
+                        if (it.editingVideo?.uri == targetVideo.uri) {
+                            it.copy(coverLookupState = CoverLookupState.Searching(stage))
+                        } else it
+                    }
+                },
+            )
+            controlState.update { current ->
+                if (current.editingVideo?.uri != targetVideo.uri) return@update current
+                when (result) {
+                    is SandboxResult.Success -> {
+                        val outcome = result.data
+                        current.copy(
+                            coverLookupState = CoverLookupState.Ready(
+                                candidates = outcome.candidates,
+                                note = outcome.note,
+                            ),
+                        )
+                    }
+
+                    is SandboxResult.IsolatedFailure -> {
+                        current.copy(coverLookupState = CoverLookupState.Error(result.message))
                     }
                 }
             }
@@ -1177,6 +1258,7 @@ class LibraryViewModel(
                             isScanning = false,
                             editingVideo = null,
                             metadataLookupState = MetadataLookupState.Idle,
+                            coverLookupState = CoverLookupState.Idle,
                             statusBanner = res.data.message,
                             statusBannerId = it.statusBannerId + 1L,
                         )

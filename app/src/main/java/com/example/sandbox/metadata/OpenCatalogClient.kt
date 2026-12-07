@@ -1,9 +1,11 @@
 package com.example.sandbox.metadata
 
+import com.example.core.model.CoverCandidate
 import com.example.core.model.MediaCategory
 import com.example.core.model.MetadataLanguagePreference
 import com.example.core.model.MetadataNetworkProfile
 import com.example.core.model.MetadataSource
+import com.example.core.model.UserPlayerSettings
 import com.example.core.model.VideoMetadataDraft
 import com.example.core.util.UriSecurityValidator
 import kotlinx.serialization.json.Json
@@ -228,7 +230,7 @@ class OpenCatalogClient(
                 (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content?.takeIf { s -> s.isNotBlank() }
             }.orEmpty()
             val genres = localizeGenres(rawGenres, languagePref)
-            val poster = UriSecurityValidator.sanitizeRemotePosterUrl(
+            val poster = sanitizeCatalogPoster(
                 showJson.obj("image")?.let { img ->
                     img.str("original").takeIf { it.isNotBlank() }
                         ?: img.str("medium").takeIf { it.isNotBlank() }
@@ -553,7 +555,7 @@ class OpenCatalogClient(
             ?.str("name")
             ?.takeIf { it.isNotBlank() }
             .orEmpty()
-        val poster = UriSecurityValidator.sanitizeRemotePosterUrl(
+        val poster = sanitizeCatalogPoster(
             media.obj("coverImage")?.let { img ->
                 img.str("extraLarge").takeIf { it.isNotBlank() }
                     ?: img.str("large").takeIf { it.isNotBlank() }
@@ -636,7 +638,7 @@ class OpenCatalogClient(
         }.orEmpty()
         val genres = localizeGenres(rawGenres, languagePref)
         val studio = (chosen.arr("studios")?.firstOrNull() as? JsonObject)?.str("name").orEmpty()
-        val poster = UriSecurityValidator.sanitizeRemotePosterUrl(
+        val poster = sanitizeCatalogPoster(
             chosen.obj("images")?.obj("jpg")?.let { jpg ->
                 jpg.str("large_image_url").takeIf { it.isNotBlank() }
                     ?: jpg.str("image_url").takeIf { it.isNotBlank() }
@@ -712,7 +714,7 @@ class OpenCatalogClient(
             else -> preferredCategory
         }
 
-        val poster = UriSecurityValidator.sanitizeRemotePosterUrl(
+        val poster = sanitizeCatalogPoster(
             obj.obj("originalimage")?.str("source")?.takeIf { it.isNotBlank() }
                 ?: obj.obj("thumbnail")?.str("source")?.takeIf { it.isNotBlank() },
         )
@@ -795,10 +797,10 @@ class OpenCatalogClient(
         val director = bestObj.str("artistName")
         val year = bestObj.str("releaseDate").take(4).toIntOrNull()
         val genre = bestObj.str("primaryGenreName")
-        val poster = UriSecurityValidator.sanitizeRemotePosterUrl(
+        val poster = sanitizeCatalogPoster(
             bestObj.str("artworkUrl100")
                 .takeIf { it.isNotBlank() }
-                ?.replace("100x100bb", "600x600bb"),
+                ?.replace("100x100bb", "900x900bb"),
         )
 
         return VideoMetadataDraft(
@@ -850,6 +852,281 @@ class OpenCatalogClient(
             (elem as? JsonObject)?.str("title")?.takeIf { it.isNotBlank() }?.let(list::add)
         }
         return list.distinct()
+    }
+
+    fun collectPosterCandidates(
+        queries: List<String>,
+        preferredCategory: MediaCategory,
+        yearHint: Int?,
+        settings: UserPlayerSettings,
+        minConfidence: Float = 0.50f,
+        maxCandidates: Int = 6,
+    ): List<CoverCandidate> {
+        val cleanQueries = queries.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(4)
+        if (cleanQueries.isEmpty()) return emptyList()
+
+        val results = linkedMapOf<String, CoverCandidate>()
+        val netProfile = settings.metadataNetworkProfile
+        val lang = settings.metadataLanguagePreference
+
+        fun addCandidate(url: String?, sourceLabel: String, titleHint: String) {
+            val safe = sanitizeCatalogPoster(url) ?: return
+            if (safe !in results) {
+                results[safe] = CoverCandidate(url = safe, sourceLabel = sourceLabel, titleHint = titleHint)
+            }
+        }
+
+        for (query in cleanQueries) {
+            if (results.size >= maxCandidates) break
+
+            when (preferredCategory) {
+                MediaCategory.ANIME -> {
+                    if (settings.enableAniListSource) {
+                        searchAniListAnime("", query, null, null, query, yearHint, lang, minConfidence, netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "AniList", it.title) }
+                    }
+                    if (results.size < maxCandidates && settings.enableJikanSource) {
+                        searchJikanAnime("", query, null, null, query, yearHint, lang, minConfidence, netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "MyAnimeList", it.title) }
+                    }
+                    if (results.size < maxCandidates) {
+                        searchKitsuAnimePoster(query, yearHint, minConfidence, netProfile)
+                            ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+                    }
+                    if (results.size < maxCandidates && settings.enableTvMazeSource) {
+                        searchTvMazeSeries("", query, null, null, query, yearHint, lang, minConfidence, netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "TVMaze", it.title) }
+                    }
+                    if (results.size < maxCandidates && settings.enableOpenMovieSource) {
+                        searchItunesTvPoster(query, yearHint, lang, minConfidence, netProfile)
+                            ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+                    }
+                }
+
+                MediaCategory.SERIES -> {
+                    if (settings.enableTvMazeSource) {
+                        searchTvMazeSeries("", query, null, null, query, yearHint, lang, minConfidence, netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "TVMaze", it.title) }
+                    }
+                    if (results.size < maxCandidates && settings.enableOpenMovieSource) {
+                        searchItunesTvPoster(query, yearHint, lang, minConfidence, netProfile)
+                            ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+                    }
+                    if (results.size < maxCandidates && settings.enableWikipediaEsSource) {
+                        searchWikipediaPoster("en", query, MediaCategory.SERIES, yearHint, minConfidence, netProfile)
+                            ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+                    }
+                    if (results.size < maxCandidates && settings.enableAniListSource) {
+                        searchAniListAnime("", query, null, null, query, yearHint, lang, (minConfidence + 0.08f).coerceAtMost(0.85f), netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "AniList", it.title) }
+                    }
+                }
+
+                else -> {
+                    if (settings.enableOpenMovieSource) {
+                        searchOpenMovieCatalog("", query, yearHint, query, lang, minConfidence, netProfile)
+                            ?.let { addCandidate(it.posterRemoteUrl, "iTunes", it.title) }
+                    }
+                    if (results.size < maxCandidates && settings.enableWikipediaEsSource) {
+                        searchWikipediaPoster("en", query, MediaCategory.MOVIES, yearHint, minConfidence, netProfile)
+                            ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+                        if (results.size < maxCandidates) {
+                            searchWikipediaPoster("es", query, MediaCategory.MOVIES, yearHint, minConfidence, netProfile)
+                                ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+                        }
+                    }
+                    if (results.size < maxCandidates && settings.enableAniListSource) {
+                        searchAniListAnime("", query, null, null, query, yearHint, lang, (minConfidence + 0.08f).coerceAtMost(0.85f), netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "AniList", it.title) }
+                    }
+                    if (results.size < maxCandidates && settings.enableTvMazeSource) {
+                        searchTvMazeSeries("", query, null, null, query, yearHint, lang, (minConfidence + 0.08f).coerceAtMost(0.85f), netProfile, enrichWithWikipediaEs = false)
+                            ?.let { addCandidate(it.posterRemoteUrl, "TVMaze", it.title) }
+                    }
+                }
+            }
+
+            if (results.size < maxCandidates) {
+                val wikiLang = if (preferredCategory == MediaCategory.ANIME) "en" else "en"
+                searchWikipediaPoster(wikiLang, query, preferredCategory, yearHint, minConfidence, netProfile)
+                    ?.let { addCandidate(it.url, it.sourceLabel, it.titleHint) }
+            }
+            if (results.size < maxCandidates && preferredCategory != MediaCategory.MOVIES) {
+                searchOpenMovieCatalog("", query, yearHint, query, lang, (minConfidence + 0.10f).coerceAtMost(0.85f), netProfile)
+                    ?.let { addCandidate(it.posterRemoteUrl, "iTunes Cine", it.title) }
+            }
+        }
+        return results.values.take(maxCandidates)
+    }
+
+    fun searchKitsuAnimePoster(
+        query: String,
+        yearHint: Int?,
+        minConfidence: Float,
+        profile: MetadataNetworkProfile,
+    ): CoverCandidate? {
+        if (query.isBlank() || !circuitBreaker.isAvailable(MetadataProviderKey.ANILIST)) return null
+        for (variant in MetadataTitleMatcher.buildQueryVariants(query).take(2)) {
+            val encoded = URLEncoder.encode(variant, "UTF-8")
+            val body = executeGetWithRetry(
+                provider = MetadataProviderKey.ANILIST,
+                url = "https://kitsu.io/api/edge/anime?filter[text]=$encoded&page[limit]=4",
+                profile = profile,
+            ) ?: continue
+            val arr = parseObj(body)?.arr("data") ?: continue
+            var bestCandidate: CoverCandidate? = null
+            var bestScore = 0f
+            for (elem in arr) {
+                val attrs = (elem as? JsonObject)?.obj("attributes") ?: continue
+                val titlesObj = attrs.obj("titles")
+                val titles = listOfNotNull(
+                    attrs.str("canonicalTitle").takeIf { it.isNotBlank() },
+                    titlesObj?.str("en")?.takeIf { it.isNotBlank() },
+                    titlesObj?.str("en_jp")?.takeIf { it.isNotBlank() },
+                )
+                if (titles.isEmpty()) continue
+                val cYear = attrs.str("startDate").take(4).toIntOrNull()
+                val score = MetadataTitleMatcher.scoreCandidate(variant, titles, yearHint, cYear)
+                if (score < minConfidence || score <= bestScore) continue
+                val poster = sanitizeCatalogPoster(
+                    attrs.obj("posterImage")?.let { img ->
+                        img.str("large").takeIf { it.isNotBlank() }
+                            ?: img.str("original").takeIf { it.isNotBlank() }
+                            ?: img.str("medium").takeIf { it.isNotBlank() }
+                    },
+                ) ?: continue
+                bestScore = score
+                bestCandidate = CoverCandidate(url = poster, sourceLabel = "Kitsu", titleHint = titles.first())
+            }
+            if (bestCandidate != null) return bestCandidate
+        }
+        return null
+    }
+
+    fun searchItunesTvPoster(
+        query: String,
+        yearHint: Int?,
+        languagePref: MetadataLanguagePreference,
+        minConfidence: Float,
+        profile: MetadataNetworkProfile,
+    ): CoverCandidate? {
+        if (query.isBlank() || !circuitBreaker.isAvailable(MetadataProviderKey.ITUNES_ES)) return null
+        val countries = if (languagePref == MetadataLanguagePreference.ORIGINAL_FIRST) listOf("us", "es") else listOf("es", "us")
+        for (variant in MetadataTitleMatcher.buildQueryVariants(query).take(2)) {
+            val encoded = URLEncoder.encode(variant, "UTF-8")
+            for (country in countries) {
+                val body = executeGetWithRetry(
+                    provider = MetadataProviderKey.ITUNES_ES,
+                    url = "https://itunes.apple.com/search?media=tvShow&entity=tvSeason&country=$country&limit=5&term=$encoded",
+                    profile = profile,
+                ) ?: continue
+                val results = parseObj(body)?.arr("results") ?: continue
+                var bestCandidate: CoverCandidate? = null
+                var bestScore = 0f
+                for (elem in results) {
+                    val obj = elem as? JsonObject ?: continue
+                    val name = obj.str("collectionName").takeIf { it.isNotBlank() }
+                        ?: obj.str("artistName").takeIf { it.isNotBlank() }
+                        ?: continue
+                    val cleanName = name.replace(Regex("""(?i),?\s*(Season|Temporada)\s*\d+.*"""), "").trim()
+                    val cYear = obj.str("releaseDate").take(4).toIntOrNull()
+                    val score = MetadataTitleMatcher.scoreCandidate(variant, listOf(cleanName, name), yearHint, cYear)
+                    if (score < minConfidence || score <= bestScore) continue
+                    val poster = sanitizeCatalogPoster(
+                        obj.str("artworkUrl100").takeIf { it.isNotBlank() }?.replace("100x100bb", "900x900bb"),
+                    ) ?: continue
+                    bestScore = score
+                    bestCandidate = CoverCandidate(url = poster, sourceLabel = "iTunes TV", titleHint = cleanName)
+                }
+                if (bestCandidate != null) return bestCandidate
+            }
+        }
+        return null
+    }
+
+    fun searchWikipediaPoster(
+        lang: String,
+        query: String,
+        preferredCategory: MediaCategory,
+        yearHint: Int?,
+        minConfidence: Float,
+        profile: MetadataNetworkProfile,
+    ): CoverCandidate? {
+        if (query.isBlank() || !circuitBreaker.isAvailable(MetadataProviderKey.WIKIPEDIA_ES)) return null
+        val hintWord = when {
+            lang == "en" && preferredCategory == MediaCategory.ANIME -> "anime"
+            lang == "en" && preferredCategory == MediaCategory.SERIES -> "TV series"
+            lang == "en" -> "film"
+            preferredCategory == MediaCategory.ANIME -> "anime"
+            preferredCategory == MediaCategory.SERIES -> "serie"
+            else -> "película"
+        }
+        val candidates = linkedSetOf<String>()
+        for (variant in MetadataTitleMatcher.buildQueryVariants(query).take(2)) {
+            val searchUrls = listOf(
+                "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=${URLEncoder.encode("$variant $hintWord", "UTF-8")}&format=json&utf8=1&srlimit=4",
+                "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=${URLEncoder.encode(variant, "UTF-8")}&format=json&utf8=1&srlimit=3",
+            )
+            for (u in searchUrls) {
+                executeGetWithRetry(MetadataProviderKey.WIKIPEDIA_ES, u, profile)?.let { body ->
+                    parseObj(body)?.obj("query")?.arr("search")?.forEach { elem ->
+                        (elem as? JsonObject)?.str("title")?.takeIf { it.isNotBlank() }?.let(candidates::add)
+                    }
+                }
+            }
+            if (candidates.isNotEmpty()) break
+        }
+        if (candidates.isEmpty()) return null
+
+        var bestCandidate: CoverCandidate? = null
+        var bestScore = 0f
+        for (pageTitle in candidates.take(4)) {
+            val slug = URLEncoder.encode(pageTitle.trim().replace(' ', '_'), "UTF-8")
+            val summaryBody = executeGetWithRetry(
+                provider = MetadataProviderKey.WIKIPEDIA_ES,
+                url = "https://$lang.wikipedia.org/api/rest_v1/page/summary/$slug",
+                profile = profile,
+            ) ?: continue
+            val obj = parseObj(summaryBody) ?: continue
+            if (obj.str("type") == "disambiguation") continue
+            val rawTitle = obj.str("title").takeIf { it.isNotBlank() } ?: continue
+            val desc = obj.str("description").trim()
+            val extract = stripHtml(obj.str("extract"))
+            val combined = "$desc $extract".lowercase()
+            val mediaHints = listOf(
+                "película", "pelicula", "film", "movie", "serie", "television", "televisión",
+                "anime", "manga", "animated", "animación", "miniserie", "season", "episode",
+            )
+            if (mediaHints.none { combined.contains(it) }) continue
+            val cleanTitle = rawTitle
+                .replace(Regex("""\s*\([^)]*(?:film|movie|tv|series|anime|manga|película|serie)[^)]*\)\s*$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val extractedYear = Regex("""\b(19\d{2}|20\d{2})\b""").find("$desc $extract")?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val score = MetadataTitleMatcher.scoreCandidate(query, listOf(cleanTitle, rawTitle), yearHint, extractedYear)
+            if (score < minConfidence || score <= bestScore) continue
+            val poster = sanitizeCatalogPoster(
+                obj.obj("originalimage")?.str("source")?.takeIf { it.isNotBlank() }
+                    ?: obj.obj("thumbnail")?.str("source")?.takeIf { it.isNotBlank() },
+            ) ?: continue
+            bestScore = score
+            bestCandidate = CoverCandidate(
+                url = poster,
+                sourceLabel = if (lang == "en") "Wikipedia EN" else "Wikipedia ES",
+                titleHint = cleanTitle,
+            )
+            if (bestScore >= 0.90f) break
+        }
+        return bestCandidate
+    }
+
+    private fun sanitizeCatalogPoster(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val httpsUrl = if (trimmed.startsWith("http://", ignoreCase = true)) {
+            "https://" + trimmed.substring(7)
+        } else {
+            trimmed
+        }
+        return UriSecurityValidator.sanitizeRemotePosterUrl(httpsUrl)
     }
 
     private fun executeGetWithRetry(

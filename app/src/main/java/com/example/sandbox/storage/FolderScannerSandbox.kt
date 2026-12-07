@@ -217,7 +217,9 @@ class FolderScannerSandbox(
         val children = runCatching { dir.listFiles() }.getOrElse { emptyArray() }
         val subtitleFiles = mutableMapOf<String, Pair<String, String>>()
         val nfoFiles = mutableMapOf<String, DocumentFile>()
+        val localPosterImages = mutableMapOf<String, String>()
         val videoFiles = mutableListOf<DocumentFile>()
+        val posterImageExts = setOf("jpg", "jpeg", "png", "webp")
 
         for (child in children) {
             val name = child.name ?: continue
@@ -245,9 +247,17 @@ class FolderScannerSandbox(
                         val base = lowerName.substringBeforeLast('.')
                         subtitleFiles[base] = child.uri.toString() to subtitleMimeByExt.getValue(ext)
                     }
+                    ext in posterImageExts -> {
+                        val base = lowerName.substringBeforeLast('.')
+                        localPosterImages[base] = child.uri.toString()
+                    }
                 }
             }
         }
+
+        val folderFallbackPoster = localPosterImages["poster"]
+            ?: localPosterImages["cover"]
+            ?: localPosterImages["folder"]
 
         for (videoDoc in videoFiles) {
             val fileName = videoDoc.name ?: continue
@@ -268,6 +278,9 @@ class FolderScannerSandbox(
                     }
                 }.getOrNull()
             }
+            val sidecarPoster = localPosterImages["$videoBase-poster"]
+                ?: localPosterImages[videoBase]
+                ?: folderFallbackPoster
 
             outVideos.add(
                 VideoEntryEntity(
@@ -294,7 +307,7 @@ class FolderScannerSandbox(
                     episodeNumber = parsedNfo?.episodeNumber,
                     releaseYear = parsedNfo?.releaseYear,
                     genres = parsedNfo?.genres,
-                    posterRemoteUrl = parsedNfo?.posterRemoteUrl,
+                    posterRemoteUrl = parsedNfo?.posterRemoteUrl ?: sidecarPoster,
                     metadataSource = parsedNfo?.source?.name,
                     identificationConfidence = if (parsedNfo != null) 0.95f else 0f,
                 ),

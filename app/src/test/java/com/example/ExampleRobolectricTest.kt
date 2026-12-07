@@ -312,7 +312,7 @@ class ExampleRobolectricTest {
     )!!
     assertEquals("Dune: Part Two", movieDraft.title)
     assertEquals(2024, movieDraft.releaseYear)
-    assertEquals("https://is1.mzstatic.com/image/thumb/600x600bb.jpg", movieDraft.posterRemoteUrl)
+    assertEquals("https://is1.mzstatic.com/image/thumb/900x900bb.jpg", movieDraft.posterRemoteUrl)
 
     val geminiClient = com.example.sandbox.metadata.GeminiRestClient(com.example.core.sandbox.SandboxSupervisor())
     val geminiJson = """
@@ -421,6 +421,68 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("metadata_save_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(MediaCategory.ANIME, savedDraft?.category)
+  }
+
+  @Test
+  fun `metadataEditorContent applies HTTPS cover URL and series cover propagation`() {
+    var savedDraft: com.example.core.model.VideoMetadataDraft? = null
+
+    val sampleSeriesEp = com.example.core.model.VideoItem(
+      uri = "file:///frieren_01.mkv",
+      folderUri = "content://anime",
+      folderName = "Frieren",
+      title = "Frieren",
+      fileName = "Frieren_01.mkv",
+      containerFormat = "MKV",
+      durationMs = 1_440_000L,
+      sizeBytes = 500_000_000L,
+      width = 1920,
+      height = 1080,
+      thumbnailPath = null,
+      accentColorArgb = 0xFF0E293BL,
+      sidecarSubtitleUri = null,
+      sidecarSubtitleMime = null,
+      lastPositionMs = 0L,
+      lastPlayedAt = 0L,
+      dateAddedMs = 1_700_000_000_000L,
+      isPinnedDirectPick = false,
+      detectedCategory = MediaCategory.ANIME,
+      seasonNumber = 1,
+      episodeNumber = 1,
+    )
+
+    composeTestRule.setContent {
+      LumaCineTheme {
+        com.example.ui.library.MetadataEditorContent(
+          video = sampleSeriesEp,
+          settings = UserPlayerSettings(),
+          hasSafWriteAccess = false,
+          seriesEpisodeCount = 12,
+          lookupState = com.example.core.model.MetadataLookupState.Idle,
+          coverLookupState = com.example.core.model.CoverLookupState.Ready(
+            candidates = listOf(
+              com.example.core.model.CoverCandidate(
+                url = "https://cdn.example.org/frieren_hd.jpg",
+                sourceLabel = "AniList",
+                titleHint = "Frieren",
+              ),
+            ),
+            note = "1 portada oficial encontrada",
+          ),
+          onDismiss = {},
+          onLookup = {},
+          onResetLookup = {},
+          onSave = { savedDraft = it },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("metadata_apply_series_cover_switch").assertExists()
+    composeTestRule.onNodeWithTag("metadata_save_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("https://cdn.example.org/frieren_hd.jpg", savedDraft?.posterRemoteUrl)
+    assertEquals(true, savedDraft?.applyCoverToSeries)
   }
 
   @Test

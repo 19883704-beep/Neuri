@@ -54,11 +54,16 @@ object CatalogGrouper {
                     baseTitle.ifBlank { first.folderName }
                 }
 
-                val coverItem = ordered.firstOrNull { !it.posterRemoteUrl.isNullOrBlank() }
+                val prioritized = ordered.sortedWith(
+                    compareByDescending<VideoItem> { it.isMetadataLocked }
+                        .thenByDescending { it.identificationConfidence },
+                )
+                val coverItem = prioritized.firstOrNull { !it.posterRemoteUrl.isNullOrBlank() }
+                    ?: ordered.firstOrNull { !it.posterRemoteUrl.isNullOrBlank() }
+                    ?: prioritized.firstOrNull { !it.thumbnailPath.isNullOrBlank() }
                     ?: ordered.firstOrNull { !it.thumbnailPath.isNullOrBlank() }
                     ?: first
 
-                val prioritized = ordered.sortedByDescending { it.identificationConfidence }
                 val synopsis = prioritized.firstNotNullOfOrNull { it.synopsis?.takeIf(String::isNotBlank) }
                 val studioOrAuthor = prioritized.firstNotNullOfOrNull { it.studioOrAuthor?.takeIf(String::isNotBlank) }
                 val genres = prioritized.firstNotNullOfOrNull { it.genres?.takeIf(String::isNotBlank) }

@@ -233,4 +233,106 @@ class MetadataResilienceTest {
         assertEquals(12, parsed?.episodeNumber)
         assertEquals(1.0f, parsed?.confidence ?: 0f, 0.001f)
     }
+
+    @Test
+    fun `gemini parser extracts originalTitle alternateCatalogQueries and sanitizes posterUrl`() {
+        val gemini = GeminiRestClient(SandboxSupervisor())
+        val validJson = """
+            {
+              "title": "El niño y la garza",
+              "originalTitle": "Kimitachi wa Dou Ikiru ka",
+              "category": "ANIME",
+              "studioOrAuthor": "Studio Ghibli",
+              "releaseYear": 2023,
+              "genres": "Animación, Fantasía",
+              "synopsis": "Un joven descubre un mundo fantástico.",
+              "searchQueryForCatalog": "The Boy and the Heron",
+              "alternateCatalogQueries": ["Kimitachi wa Dou Ikiru ka", "The Boy and the Heron"],
+              "posterUrl": "https://cdn.example.org/boy_heron.jpg",
+              "confidence": 0.96
+            }
+        """.trimIndent()
+
+        val parsed = gemini.parseIdentificationJson(validJson)
+        assertNotNull(parsed)
+        assertEquals("Kimitachi wa Dou Ikiru ka", parsed?.originalTitle)
+        assertEquals(listOf("Kimitachi wa Dou Ikiru ka", "The Boy and the Heron"), parsed?.alternateCatalogQueries)
+        assertEquals("https://cdn.example.org/boy_heron.jpg", parsed?.posterUrl)
+
+        val unsafePosterJson = validJson.replace("https://cdn.example.org/boy_heron.jpg", "http://127.0.0.1/local.jpg")
+        val sanitizedParsed = gemini.parseIdentificationJson(unsafePosterJson)
+        assertNotNull(sanitizedParsed)
+        assertNull(sanitizedParsed?.posterUrl)
+    }
+
+    @Test
+    fun `itunes movie parser upgrades artwork to 900x900 https and catalog grouper prefers locked cover`() {
+        val client = OpenCatalogClient()
+        val itunesJson = """
+            {
+              "results": [
+                {
+                  "trackName": "Interstellar",
+                  "artistName": "Christopher Nolan",
+                  "releaseDate": "2014-11-07T08:00:00Z",
+                  "primaryGenreName": "Sci-Fi",
+                  "longDescription": "Exploradores viajan por un agujero de gusano.",
+                  "artworkUrl100": "http://is1-ssl.mzstatic.com/image/thumb/Video/v4/poster/100x100bb.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val draft = client.parseItunesMovieResponse(
+            body = itunesJson,
+            videoUri = "content://interstellar",
+            yearHint = 2014,
+            originalFileName = "Interstellar.2014.mkv",
+            searchQuery = "Interstellar",
+        )
+        assertNotNull(draft)
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/Video/v4/poster/900x900bb.jpg",
+            draft?.posterRemoteUrl,
+        )
+
+        val ep1Old = com.example.core.model.VideoItem(
+            uri = "content://ep1",
+            folderUri = "content://series",
+            folderName = "Dandadan",
+            title = "Dandadan S01E01",
+            fileName = "Dandadan_01.mkv",
+            containerFormat = "MKV",
+            durationMs = 1_440_000L,
+            sizeBytes = 300_000_000L,
+            width = 1920,
+            height = 1080,
+            thumbnailPath = null,
+            accentColorArgb = 0xFF102030L,
+            sidecarSubtitleUri = null,
+            sidecarSubtitleMime = null,
+            lastPositionMs = 0L,
+            lastPlayedAt = 0L,
+            dateAddedMs = 1_700_000_000_000L,
+            isPinnedDirectPick = false,
+            detectedCategory = MediaCategory.ANIME,
+            seasonNumber = 1,
+            episodeNumber = 1,
+            posterRemoteUrl = null,
+            isMetadataLocked = false,
+        )
+        val ep2Edited = ep1Old.copy(
+            uri = "content://ep2",
+            title = "Dandadan S01E02",
+            fileName = "Dandadan_02.mkv",
+            episodeNumber = 2,
+            posterRemoteUrl = "https://cdn.example.org/dandadan_official.jpg",
+            isMetadataLocked = true,
+            identificationConfidence = 1.0f,
+        )
+        val grouped = com.example.core.util.CatalogGrouper.buildCatalogTitles(listOf(ep1Old, ep2Edited))
+        assertEquals(1, grouped.size)
+        assertEquals("https://cdn.example.org/dandadan_official.jpg", grouped.first().coverPosterRemoteUrl)
+    }
 }
+

@@ -188,6 +188,20 @@ data class ContinueWatchingEntry(
     val activeVideo: VideoItem,
 )
 
+data class EditorLookupContext(
+    val editedTitle: String = "",
+    val editedCategory: MediaCategory? = null,
+    val editedSeason: Int? = null,
+    val editedEpisode: Int? = null,
+    val editedYear: Int? = null,
+)
+
+data class CoverCandidate(
+    val url: String,
+    val sourceLabel: String,
+    val titleHint: String = "",
+)
+
 data class VideoMetadataDraft(
     val videoUri: String,
     val title: String,
@@ -203,13 +217,25 @@ data class VideoMetadataDraft(
     val source: MetadataSource = MetadataSource.LOCAL,
     val confidence: Float = 0f,
     val lockManualEdits: Boolean = true,
+    val applyCoverToSeries: Boolean = false,
 )
 
 sealed interface MetadataLookupState {
     data object Idle : MetadataLookupState
     data class Resolving(val stage: String) : MetadataLookupState
-    data class PreviewReady(val candidate: VideoMetadataDraft, val note: String) : MetadataLookupState
+    data class PreviewReady(
+        val candidate: VideoMetadataDraft,
+        val note: String,
+        val coverCandidates: List<CoverCandidate> = emptyList(),
+    ) : MetadataLookupState
     data class Error(val message: String) : MetadataLookupState
+}
+
+sealed interface CoverLookupState {
+    data object Idle : CoverLookupState
+    data class Searching(val stage: String) : CoverLookupState
+    data class Ready(val candidates: List<CoverCandidate>, val note: String) : CoverLookupState
+    data class Error(val message: String) : CoverLookupState
 }
 
 enum class StatsPeriod(val label: String, val daysCount: Int?) {
