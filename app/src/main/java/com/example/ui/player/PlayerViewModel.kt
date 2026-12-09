@@ -6,10 +6,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.core.model.AudioChannelMixMode
+import com.example.core.model.BufferProfile
 import com.example.core.model.DecoderPreference
+import com.example.core.model.EpisodeCarouselState
 import com.example.core.model.LiveWatchSession
 import com.example.core.model.MediaCategory
+import com.example.core.model.OfflineSubtitleLanguage
 import com.example.core.model.ResumePolicy
+import com.example.core.model.SeekPrecisionMode
+import com.example.core.model.SubtitleBackgroundMode
+import com.example.core.model.SubtitleColorPreset
+import com.example.core.model.SubtitleEdgeStyle
+import com.example.core.model.SubtitleFontStyle
+import com.example.core.model.SubtitleStylePreset
+import com.example.core.model.SubtitleVerticalPosition
 import com.example.core.model.UserPlayerSettings
 import com.example.core.model.VideoAspectMode
 import com.example.core.model.VideoItem
@@ -21,6 +32,9 @@ import com.example.data.local.PreferencesDataStore
 import com.example.data.repository.MediaLibraryRepository
 import com.example.sandbox.player.PlayerEngineState
 import com.example.sandbox.player.PlayerSandbox
+import com.example.sandbox.player.PlayerTimelineState
+import com.example.sandbox.subtitles.OfflineLiveSubtitleSandbox
+import com.example.sandbox.subtitles.OfflineSubtitleState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +54,7 @@ enum class PlayerSheet {
     AUDIO,
     SUBTITLES,
     AUDIO_SUBTITLES,
+    CHAPTERS,
     SPEED,
     ASPECT,
     SETTINGS,
@@ -52,6 +67,8 @@ data class PlayerScreenUiState(
     val engine: PlayerEngineState = PlayerEngineState(),
     val settings: UserPlayerSettings = UserPlayerSettings(),
     val aspectMode: VideoAspectMode = VideoAspectMode.FIT,
+    val episodeCarousel: EpisodeCarouselState = EpisodeCarouselState(),
+    val offlineSubtitles: OfflineSubtitleState = OfflineSubtitleState(),
     val controlsVisible: Boolean = true,
     val isLocked: Boolean = false,
     val isInPipMode: Boolean = false,
@@ -66,6 +83,7 @@ private data class PlayerChromeState(
     val videoItem: VideoItem? = null,
     val resolvedCategory: MediaCategory = MediaCategory.MOVIES,
     val aspectMode: VideoAspectMode = VideoAspectMode.FIT,
+    val episodeCarousel: EpisodeCarouselState = EpisodeCarouselState(),
     val controlsVisible: Boolean = true,
     val isLocked: Boolean = false,
     val isInPipMode: Boolean = false,
@@ -77,6 +95,7 @@ private data class PlayerChromeState(
 class PlayerViewModel(
     private val repository: MediaLibraryRepository,
     private val playerSandbox: PlayerSandbox,
+    private val offlineLiveSubtitleSandbox: OfflineLiveSubtitleSandbox,
     private val preferences: PreferencesDataStore,
     private val supervisor: SandboxSupervisor,
 ) : ViewModel() {
@@ -94,6 +113,7 @@ class PlayerViewModel(
     private var holdSpeedRestoreTarget: Float? = null
 
     val playerInstance: StateFlow<ExoPlayer?> = playerSandbox.playerInstance
+    val timelineState: StateFlow<PlayerTimelineState> = playerSandbox.timelineState
 
     init {
         viewModelScope.launch {
@@ -104,13 +124,15 @@ class PlayerViewModel(
                     playerSandbox.updateSeekPrecision(mode)
                 }
         }
+        offlineLiveSubtitleSandbox.refreshDownloadedModels()
     }
 
     val uiState: StateFlow<PlayerScreenUiState> = combine(
         chromeState,
         playerSandbox.state,
         preferences.resolvedSettings,
-    ) { chrome, engine, resolved ->
+        offlineLiveSubtitleSandbox.state,
+    ) { chrome, engine, resolved, offlineSubs ->
         PlayerScreenUiState(
             videoUri = chrome.videoUri,
             title = chrome.title,
@@ -118,6 +140,8 @@ class PlayerViewModel(
             engine = engine,
             settings = resolved.effective,
             aspectMode = chrome.aspectMode,
+            episodeCarousel = chrome.episodeCarousel,
+            offlineSubtitles = offlineSubs,
             controlsVisible = chrome.controlsVisible && !chrome.isInPipMode,
             isLocked = chrome.isLocked,
             isInPipMode = chrome.isInPipMode,
@@ -139,6 +163,7 @@ class PlayerViewModel(
             val item = repository.getVideoItem(videoUri)
             val savedState = repository.getPlaybackState(videoUri)
             val prefs = preferences.resolvedSettings.first().effective
+            val carousel = repository.getSeriesEpisodesFor(videoUri)
 
             val fallbackTitle = item?.title
                 ?: Uri.parse(videoUri).lastPathSegment?.substringAfterLast('/')?.let { FormatUtils.cleanTitle(it) }
@@ -158,6 +183,7 @@ class PlayerViewModel(
                     videoItem = item,
                     resolvedCategory = initialCategory,
                     aspectMode = prefs.defaultAspectMode,
+                    episodeCarousel = carousel,
                     controlsVisible = true,
                     activeSheet = PlayerSheet.NONE,
                     toastMessage = null,
@@ -189,6 +215,14 @@ class PlayerViewModel(
             lastSavedAtElapsedMs = nowElapsed
             lastLivePublishElapsedMs = 0L
 
+            playerSandbox.setAudioChannelMixMode(prefs.audioChannelMixMode)
+            playerSandbox.setDialogueBoost(prefs.audioDialogueBoost)
+            playerSandbox.setNightModeDrc(prefs.audioNightModeDrc)
+            offlineLiveSubtitleSandbox.setLanguages(
+                source = prefs.offlineSubtitleSourceLang,
+                target = prefs.offlineSubtitleTargetLang,
+            )
+
             playerSandbox.loadMedia(
                 uriString = videoUri,
                 title = fallbackTitle,
@@ -204,6 +238,8 @@ class PlayerViewModel(
                 externalSubtitleUri = savedState?.preferredSubtitleUri ?: item?.sidecarSubtitleUri,
                 externalSubtitleMime = savedState?.preferredSubtitleMime ?: item?.sidecarSubtitleMime,
                 externalSubtitleLabel = "Subtítulo externo",
+                preferredAudioLanguage = savedState?.preferredAudioLang,
+                keepSubtitlesEnabled = true,
             )
             startTrackInspection(videoUri)
             startPositionTicker()
@@ -216,10 +252,23 @@ class PlayerViewModel(
             playerSandbox.state.collect { engine ->
                 if (chromeState.value.videoUri != videoUri) return@collect
 
+                val selectedAudioLang = engine.audioTracks.firstOrNull { it.isSelected }?.language
+                val hasActiveText = engine.subtitlesEnabled && engine.subtitleTracks.isNotEmpty()
+                offlineLiveSubtitleSandbox.updatePlaybackContext(
+                    isPlaying = engine.isPlaying && !engine.isBuffering,
+                    hasActiveTextTrack = hasActiveText,
+                    selectedAudioLanguageLabel = selectedAudioLang,
+                )
+                offlineLiveSubtitleSandbox.onTrackCuesChanged(
+                    engine.activeCues.mapNotNull { it.text?.toString() },
+                )
+                playerSandbox.setOfflineAudioTapEnabled(offlineLiveSubtitleSandbox.shouldTapPlaybackAudio())
+
                 if (engine.isEnded && handledCompletionForUri != videoUri) {
                     handledCompletionForUri = videoUri
                     val prefs = preferences.resolvedSettings.first().effective
-                    persistCurrentProgress(engine.durationMs, engine.durationMs, videoUri, engine)
+                    val dur = engine.durationMs.takeIf { it > 0L } ?: playerSandbox.timelineState.value.durationMs
+                    persistCurrentProgress(dur, dur, videoUri, engine)
                     flushPendingWatchTime()
                     if (prefs.autoPlayNextEpisode) {
                         val nextEp = repository.getNextEpisodeFor(videoUri)
@@ -418,6 +467,29 @@ class PlayerViewModel(
         chromeState.update { it.copy(aspectMode = mode) }
     }
 
+    fun selectCarouselSeason(season: Int?) {
+        chromeState.update {
+            it.copy(episodeCarousel = it.episodeCarousel.copy(selectedSeason = season))
+        }
+    }
+
+    fun switchEpisode(episode: VideoItem) {
+        if (episode.uri == chromeState.value.videoUri) {
+            closeSheet()
+            return
+        }
+        viewModelScope.launch {
+            val (pos, dur) = playerSandbox.refreshPositionSnapshot()
+            val curUri = chromeState.value.videoUri
+            if (curUri.isNotBlank() && dur > 0L) {
+                persistCurrentProgress(pos, dur, curUri, playerSandbox.state.value)
+                flushPendingWatchTime()
+            }
+            chromeState.update { it.copy(activeSheet = PlayerSheet.NONE) }
+            startVideo(episode.uri, forceReload = true)
+        }
+    }
+
     fun selectAudioTrack(groupIndex: Int, trackIndex: Int) {
         playerSandbox.selectAudioTrack(groupIndex, trackIndex)
         persistNow()
@@ -429,6 +501,62 @@ class PlayerViewModel(
 
     fun disableSubtitles() {
         playerSandbox.disableSubtitles()
+    }
+
+    fun setAudioMixMode(mode: AudioChannelMixMode) {
+        playerSandbox.setAudioChannelMixMode(mode)
+        viewModelScope.launch { preferences.updateAudioChannelMixMode(mode) }
+    }
+
+    fun setDialogueBoost(enabled: Boolean) {
+        playerSandbox.setDialogueBoost(enabled)
+        viewModelScope.launch { preferences.updateAudioDialogueBoost(enabled) }
+    }
+
+    fun setNightModeDrc(enabled: Boolean) {
+        playerSandbox.setNightModeDrc(enabled)
+        viewModelScope.launch { preferences.updateAudioNightModeDrc(enabled) }
+    }
+
+    fun setPreferHdrSurfaceView(enabled: Boolean) {
+        viewModelScope.launch { preferences.updatePreferHdrSurfaceView(enabled) }
+    }
+
+    fun setBufferProfile(profile: BufferProfile) {
+        viewModelScope.launch {
+            preferences.updateBufferProfile(profile)
+            val resolved = preferences.resolvedSettings.first().effective
+            if (chromeState.value.videoUri.isNotBlank()) {
+                playerSandbox.reloadCurrentMediaWithConfig(bufferProfile = resolved.bufferProfile)
+            }
+        }
+    }
+
+    fun setSeekPrecisionMode(mode: SeekPrecisionMode) {
+        playerSandbox.updateSeekPrecision(mode)
+        viewModelScope.launch { preferences.updateSeekPrecisionMode(mode) }
+    }
+
+    fun setOfflineLiveSubtitlesEnabled(enabled: Boolean) {
+        offlineLiveSubtitleSandbox.setEnabled(enabled)
+        playerSandbox.setOfflineAudioTapEnabled(offlineLiveSubtitleSandbox.shouldTapPlaybackAudio())
+    }
+
+    fun setOfflineSubtitleLanguages(
+        source: OfflineSubtitleLanguage,
+        target: OfflineSubtitleLanguage,
+    ) {
+        offlineLiveSubtitleSandbox.setLanguages(source, target)
+        viewModelScope.launch {
+            preferences.updateOfflineSubtitleSourceLang(source)
+            preferences.updateOfflineSubtitleTargetLang(target)
+        }
+        playerSandbox.setOfflineAudioTapEnabled(offlineLiveSubtitleSandbox.shouldTapPlaybackAudio())
+    }
+
+    fun prepareOfflineLanguagePacks() {
+        val current = offlineLiveSubtitleSandbox.state.value
+        offlineLiveSubtitleSandbox.prepareLanguagePacks(current.sourceLanguage, current.targetLanguage)
     }
 
     fun attachExternalSubtitle(subUri: Uri) {
@@ -464,19 +592,45 @@ class PlayerViewModel(
         viewModelScope.launch { preferences.updateSubtitleBackdropOpacity(opacity) }
     }
 
+    fun applySubtitleStylePreset(preset: SubtitleStylePreset) {
+        viewModelScope.launch { preferences.applySubtitleStylePreset(preset) }
+    }
+
+    fun updateSubtitleColorPreset(color: SubtitleColorPreset) {
+        viewModelScope.launch { preferences.updateSubtitleColorPreset(color) }
+    }
+
+    fun updateSubtitleFontStyle(font: SubtitleFontStyle) {
+        viewModelScope.launch { preferences.updateSubtitleFontStyle(font) }
+    }
+
+    fun updateSubtitleBackgroundMode(mode: SubtitleBackgroundMode) {
+        viewModelScope.launch { preferences.updateSubtitleBackgroundMode(mode) }
+    }
+
+    fun updateSubtitleEdgeStyle(edge: SubtitleEdgeStyle) {
+        viewModelScope.launch { preferences.updateSubtitleEdgeStyle(edge) }
+    }
+
+    fun updateSubtitleVerticalPosition(position: SubtitleVerticalPosition) {
+        viewModelScope.launch { preferences.updateSubtitleVerticalPosition(position) }
+    }
+
+    fun updateSubtitleBottomMarginDp(marginDp: Int) {
+        viewModelScope.launch { preferences.updateSubtitleBottomMarginDp(marginDp) }
+    }
+
+    fun updateSubtitleDualLineMode(enabled: Boolean) {
+        viewModelScope.launch { preferences.updateSubtitleDualLineMode(enabled) }
+    }
+
     fun updateDecoderPreference(pref: DecoderPreference) {
         viewModelScope.launch {
             preferences.updateDecoderPreference(pref)
             val uri = chromeState.value.videoUri
             if (uri.isNotBlank()) {
                 val prefs = preferences.resolvedSettings.first().effective
-                val (pos, _) = playerSandbox.refreshPositionSnapshot()
-                val engine = playerSandbox.state.value
-                playerSandbox.loadMedia(
-                    uriString = uri,
-                    title = chromeState.value.title,
-                    startPositionMs = pos,
-                    speed = engine.playbackSpeed,
+                playerSandbox.reloadCurrentMediaWithConfig(
                     decoderPreference = prefs.decoderPreference,
                     enableDecoderFallback = prefs.enableSoftwareDecoderFallback,
                     bufferProfile = prefs.bufferProfile,
@@ -501,6 +655,7 @@ class PlayerViewModel(
         stopHoldSpeedBoost()
         tickerJob?.cancel()
         trackObserverJob?.cancel()
+        offlineLiveSubtitleSandbox.release()
         repository.clearLiveSession()
         val (pos, dur) = playerSandbox.refreshPositionSnapshot()
         val chrome = chromeState.value
@@ -579,12 +734,19 @@ class PlayerViewModel(
     class Factory(
         private val repository: MediaLibraryRepository,
         private val playerSandbox: PlayerSandbox,
+        private val offlineLiveSubtitleSandbox: OfflineLiveSubtitleSandbox,
         private val preferences: PreferencesDataStore,
         private val supervisor: SandboxSupervisor,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PlayerViewModel(repository, playerSandbox, preferences, supervisor) as T
+            return PlayerViewModel(
+                repository = repository,
+                playerSandbox = playerSandbox,
+                offlineLiveSubtitleSandbox = offlineLiveSubtitleSandbox,
+                preferences = preferences,
+                supervisor = supervisor,
+            ) as T
         }
     }
 }

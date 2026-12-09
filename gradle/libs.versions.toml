@@ -45,6 +45,7 @@ nextlib = "1.11.1-0.19.0"
 kotlinxSerializationJson = "1.8.0"
 documentfile = "1.1.0"
 palette = "1.0.0"
+mlkitTranslate = "17.0.3"
 
 
 [libraries]
@@ -109,6 +110,7 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version.ref = "palette" }
 androidx-compose-material3-window-size = { group = "androidx.compose.material3", name = "material3-window-size-class" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 
 
 [plugins]

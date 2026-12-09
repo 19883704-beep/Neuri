@@ -230,7 +230,7 @@ class MetadataAgentOrchestrator(
                     covers[url] = CoverCandidate(url = url, sourceLabel = catalogHit.source.label, titleHint = baseTitleForCover)
                 }
 
-                if (catalogHit.posterRemoteUrl.isNullOrBlank()) {
+                if (catalogHit.posterRemoteUrl.isNullOrBlank() || (editorContext != null && covers.size < 3)) {
                     onStage("Completando carátula oficial HD…")
                     val extraCovers = withContext(Dispatchers.IO) {
                         openCatalog.collectPosterCandidates(
@@ -651,32 +651,57 @@ class MetadataAgentOrchestrator(
     }
 
     private fun extractOgImageFromSafePage(pageUrl: String): String? {
-        val safePage = UriSecurityValidator.sanitizeRemotePosterUrl(pageUrl) ?: return null
-        val req = Request.Builder()
-            .url(safePage)
-            .header("User-Agent", "Mozilla/5.0 (Android; LumaCine)")
-            .header("Accept", "text/html,application/xhtml+xml")
-            .get()
-            .build()
-        val html = runCatching {
-            probeHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val ctype = resp.header("Content-Type").orEmpty().lowercase()
-                if (!ctype.contains("html") && ctype.isNotBlank()) return@use null
-                resp.body?.byteStream()?.use { stream ->
-                    UriSecurityValidator.readTextBounded(stream, maxBytes = 128 * 1024, truncateOnLimit = true)
+        var currentPage = UriSecurityValidator.sanitizeRemotePosterUrl(pageUrl) ?: return null
+        var html: String? = null
+        for (hop in 0..2) {
+            val req = Request.Builder()
+                .url(currentPage)
+                .header("User-Agent", "Mozilla/5.0 (Android; LumaCine)")
+                .header("Accept", "text/html,application/xhtml+xml")
+                .get()
+                .build()
+            val outcome = runCatching {
+                probeHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.code in 300..399) {
+                        val loc = resp.header("Location")?.let { rawLoc ->
+                            runCatching { URI(currentPage).resolve(rawLoc).toString() }.getOrNull()
+                        }
+                        return@use "REDIRECT:${loc.orEmpty()}" to null
+                    }
+                    if (!resp.isSuccessful) return@use null
+                    val ctype = resp.header("Content-Type").orEmpty().lowercase()
+                    if (!ctype.contains("html") && ctype.isNotBlank()) return@use null
+                    val body = resp.body?.byteStream()?.use { stream ->
+                        UriSecurityValidator.readTextBounded(stream, maxBytes = 128 * 1024, truncateOnLimit = true)
+                    } ?: return@use null
+                    "OK" to body
                 }
-            }
-        }.getOrNull() ?: return null
+            }.getOrNull() ?: return null
 
+            if (outcome.first == "OK") {
+                html = outcome.second
+                break
+            }
+            if (outcome.first.startsWith("REDIRECT:")) {
+                val nextUrl = outcome.first.removePrefix("REDIRECT:")
+                currentPage = UriSecurityValidator.sanitizeRemotePosterUrl(nextUrl) ?: return null
+                continue
+            }
+            return null
+        }
+
+        val safeHtml = html ?: return null
         val patterns = listOf(
             Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
             Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']""", RegexOption.IGNORE_CASE),
         )
         for (regex in patterns) {
-            for (match in regex.findAll(html)) {
-                val rawAttr = match.groupValues.getOrNull(1)?.trim() ?: continue
-                val resolved = runCatching { URI(safePage).resolve(rawAttr).toString() }.getOrNull() ?: rawAttr
+            for (match in regex.findAll(safeHtml)) {
+                val rawAttr = match.groupValues.getOrNull(1)
+                    ?.trim()
+                    ?.replace("&amp;", "&")
+                    ?: continue
+                val resolved = runCatching { URI(currentPage).resolve(rawAttr).toString() }.getOrNull() ?: rawAttr
                 val verified = verifyImageUrl(resolved)
                 if (verified != null) return verified
             }

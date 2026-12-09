@@ -64,6 +64,9 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    noCompress += listOf("srt", "vtt", "ass", "ssa")
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -116,6 +119,7 @@ dependencies {
   implementation(libs.androidx.media3.common)
   implementation(libs.androidx.media3.extractor)
   implementation(libs.nextlib.media3ext)
+  implementation(libs.mlkit.translate)
   implementation(libs.kotlinx.serialization.json)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

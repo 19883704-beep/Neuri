@@ -113,6 +113,7 @@ fun NetflixHomeFeed(
     onEditMetadata: (VideoItem) -> Unit,
     onAddFolder: () -> Unit,
     onPickVideos: () -> Unit,
+    onEnableDemoVideo: (() -> Unit)? = null,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
     val trimmedQuery = state.homeSearchQuery.trim()
@@ -212,6 +213,7 @@ fun NetflixHomeFeed(
                     HomeEmptyLibraryCard(
                         onAddFolder = onAddFolder,
                         onPickVideos = onPickVideos,
+                        onEnableDemoVideo = if (!state.settings.enableDemoVideo) onEnableDemoVideo else null,
                     )
                 }
             } else if (isSearching) {
@@ -806,6 +808,7 @@ private fun NetflixRowHeader(
 private fun HomeEmptyLibraryCard(
     onAddFolder: () -> Unit,
     onPickVideos: () -> Unit,
+    onEnableDemoVideo: (() -> Unit)? = null,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
     FrostedGlassSurface(
@@ -880,6 +883,30 @@ private fun HomeEmptyLibraryCard(
                     LumaEnhancedIcon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.action_pick_videos), maxLines = 1)
+                }
+            }
+            if (onEnableDemoVideo != null) {
+                OutlinedButton(
+                    onClick = onEnableDemoVideo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("empty_enable_demo_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, visualConfig.accentColor.copy(alpha = 0.55f)),
+                ) {
+                    LumaEnhancedIcon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = visualConfig.accentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Activar video demo (30s • 2K)",
+                        color = visualConfig.accentColor,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }

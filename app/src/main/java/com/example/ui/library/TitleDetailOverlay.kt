@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
@@ -81,6 +82,7 @@ import com.example.core.model.MediaCategory
 import com.example.core.model.MotionProfile
 import com.example.core.model.VideoItem
 import com.example.core.util.FormatUtils
+import com.example.sandbox.storage.FolderScannerSandbox
 import com.example.ui.components.FloatingCircularBackButton
 import com.example.ui.components.FrostedGlassSurface
 import com.example.ui.components.LumaEnhancedIcon
@@ -102,6 +104,7 @@ fun TitleDetailOverlay(
     onPlayVideo: (String) -> Unit,
     onEditVideo: (VideoItem) -> Unit,
     onAutoIdentifyVideo: (VideoItem) -> Unit,
+    onDisableDemo: (() -> Unit)? = null,
 ) {
     val visualConfig = LocalLumaVisualConfig.current
     val hapticEngine = LocalLumaHapticEngine.current
@@ -466,6 +469,34 @@ fun TitleDetailOverlay(
                             LumaEnhancedIcon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Autocompletar", color = accent, maxLines = 1)
+                        }
+                    }
+
+                    val isDemoItem = title.episodes.any { it.folderUri == FolderScannerSandbox.DEMO_FOLDER_URI }
+                    if (isDemoItem && onDisableDemo != null) {
+                        OutlinedButton(
+                            onClick = {
+                                hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
+                                onDisableDemo()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("detail_disable_demo_button"),
+                            shape = RoundedCornerShape(visualConfig.buttonCornerRadiusDp.dp),
+                            border = BorderStroke(1.dp, visualConfig.subtleBorderColor),
+                        ) {
+                            LumaEnhancedIcon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = visualConfig.inkSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Desactivar video demo de la biblioteca",
+                                color = visualConfig.inkSecondary,
+                            )
                         }
                     }
                 }

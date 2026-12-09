@@ -37,6 +37,195 @@ enum class DecoderPreference(val label: String) {
     HARDWARE_ONLY("Solo Hardware"),
 }
 
+enum class AudioChannelMixMode(val label: String, val shortLabel: String, val subtitle: String) {
+    ORIGINAL("Original", "Original", "Conserva salida nativa (Estéreo, 5.1, 7.1 o Dolby)"),
+    STEREO("Estéreo 2.0", "Estéreo", "Mezcla envolvente 5.1/7.1 a 2 canales balanceados"),
+    MONO("Mono 1.0", "Mono", "Unifica ambos canales para escucha con un auricular o claridad"),
+}
+
+enum class VideoSurfaceMode(val label: String, val subtitle: String) {
+    HDR_SURFACE_VIEW("SurfaceView HDR Real", "Salida directa 10-bit para HDR10, HLG y Dolby Vision"),
+    COMPATIBILITY_TEXTURE("TextureView", "Superficie compuesta tradicional SDR"),
+}
+
+enum class OfflineSubtitleLanguage(
+    val label: String,
+    val shortCode: String,
+    val bcp47Tag: String,
+    val supportsTarget: Boolean,
+) {
+    AUTO("Auto", "AUTO", "", false),
+    SPANISH("Español", "ES", "es", true),
+    ENGLISH("Inglés", "EN", "en", true),
+    JAPANESE("Japonés", "JA", "ja", true),
+    KOREAN("Coreano", "KO", "ko", true);
+
+    companion object {
+        val targetLanguages: List<OfflineSubtitleLanguage>
+            get() = entries.filter { it.supportsTarget }
+    }
+}
+
+enum class SubtitleColorPreset(val label: String, val argbHex: Long) {
+    PURE_WHITE("Blanco", 0xFFFFFFFFL),
+    AMBER_YELLOW("Ámbar", 0xFFFFD447L),
+    GLACIAL_CYAN("Cian", 0xFF67E8F9L),
+    WARM_CREAM("Crema", 0xFFF5E6C8L),
+    MINT_GREEN("Menta", 0xFF6EE7B7L),
+    SAKURA_PINK("Sakura", 0xFFF9A8D4L),
+}
+
+enum class SubtitleFontStyle(val label: String, val tag: String) {
+    MODERN_SANS("Moderna", "Aa"),
+    CINEMA_GEOMETRIC("Cinema", "Aa"),
+    ANIME_ROUNDED("Anime", "Aa"),
+    EDITORIAL_SERIF("Editorial", "Aa"),
+    POSTER_CONDENSED("Cartel", "AA"),
+    TECH_MONO("Mono", "01"),
+}
+
+enum class SubtitleBackgroundMode(val label: String) {
+    NONE("Sin"),
+    SOFT_PILL("Cápsula"),
+    DARK_BOX("Caja"),
+    CINEMA_BAR("Tira"),
+}
+
+enum class SubtitleEdgeStyle(val label: String) {
+    SHADOW_SOFT("Sombra"),
+    OUTLINE_THIN("Borde"),
+    OUTLINE_BOLD("Contorno+"),
+    CLEAN_NONE("Limpio"),
+}
+
+enum class SubtitleVerticalPosition(val label: String) {
+    BOTTOM("Inferior"),
+    LOWER_MID("Media"),
+    TOP("Superior"),
+}
+
+enum class SubtitleStylePreset(
+    val label: String,
+    val color: SubtitleColorPreset,
+    val font: SubtitleFontStyle,
+    val backgroundMode: SubtitleBackgroundMode,
+    val edgeStyle: SubtitleEdgeStyle,
+    val backdropOpacity: Float,
+    val textScale: Float,
+    val dualLineRecommended: Boolean,
+) {
+    CINEMA_CLASSIC(
+        label = "Cine Clásico",
+        color = SubtitleColorPreset.PURE_WHITE,
+        font = SubtitleFontStyle.MODERN_SANS,
+        backgroundMode = SubtitleBackgroundMode.DARK_BOX,
+        edgeStyle = SubtitleEdgeStyle.SHADOW_SOFT,
+        backdropOpacity = 0.58f,
+        textScale = 1.0f,
+        dualLineRecommended = false,
+    ),
+    ANIME_CRISP(
+        label = "Anime Pro",
+        color = SubtitleColorPreset.PURE_WHITE,
+        font = SubtitleFontStyle.ANIME_ROUNDED,
+        backgroundMode = SubtitleBackgroundMode.NONE,
+        edgeStyle = SubtitleEdgeStyle.OUTLINE_BOLD,
+        backdropOpacity = 0.0f,
+        textScale = 1.06f,
+        dualLineRecommended = false,
+    ),
+    ANIME_DUAL(
+        label = "Anime Doble",
+        color = SubtitleColorPreset.PURE_WHITE,
+        font = SubtitleFontStyle.ANIME_ROUNDED,
+        backgroundMode = SubtitleBackgroundMode.SOFT_PILL,
+        edgeStyle = SubtitleEdgeStyle.OUTLINE_THIN,
+        backdropOpacity = 0.36f,
+        textScale = 1.0f,
+        dualLineRecommended = true,
+    ),
+    RETRO_35MM(
+        label = "35mm Ámbar",
+        color = SubtitleColorPreset.AMBER_YELLOW,
+        font = SubtitleFontStyle.EDITORIAL_SERIF,
+        backgroundMode = SubtitleBackgroundMode.NONE,
+        edgeStyle = SubtitleEdgeStyle.OUTLINE_BOLD,
+        backdropOpacity = 0.0f,
+        textScale = 1.05f,
+        dualLineRecommended = false,
+    ),
+    GLASS_CAPSULE(
+        label = "Cristal",
+        color = SubtitleColorPreset.PURE_WHITE,
+        font = SubtitleFontStyle.CINEMA_GEOMETRIC,
+        backgroundMode = SubtitleBackgroundMode.SOFT_PILL,
+        edgeStyle = SubtitleEdgeStyle.SHADOW_SOFT,
+        backdropOpacity = 0.46f,
+        textScale = 1.0f,
+        dualLineRecommended = false,
+    ),
+    NEON_CYAN(
+        label = "Neón Cian",
+        color = SubtitleColorPreset.GLACIAL_CYAN,
+        font = SubtitleFontStyle.TECH_MONO,
+        backgroundMode = SubtitleBackgroundMode.SOFT_PILL,
+        edgeStyle = SubtitleEdgeStyle.OUTLINE_THIN,
+        backdropOpacity = 0.52f,
+        textScale = 0.96f,
+        dualLineRecommended = false,
+    ),
+    HIGH_CONTRAST(
+        label = "Alto Contraste",
+        color = SubtitleColorPreset.AMBER_YELLOW,
+        font = SubtitleFontStyle.POSTER_CONDENSED,
+        backgroundMode = SubtitleBackgroundMode.DARK_BOX,
+        edgeStyle = SubtitleEdgeStyle.OUTLINE_THIN,
+        backdropOpacity = 0.84f,
+        textScale = 1.18f,
+        dualLineRecommended = false,
+    ),
+    MINIMAL_CLEAN(
+        label = "Minimal Puro",
+        color = SubtitleColorPreset.WARM_CREAM,
+        font = SubtitleFontStyle.MODERN_SANS,
+        backgroundMode = SubtitleBackgroundMode.NONE,
+        edgeStyle = SubtitleEdgeStyle.SHADOW_SOFT,
+        backdropOpacity = 0.0f,
+        textScale = 1.0f,
+        dualLineRecommended = false,
+    ),
+    CUSTOM(
+        label = "Personalizado",
+        color = SubtitleColorPreset.PURE_WHITE,
+        font = SubtitleFontStyle.MODERN_SANS,
+        backgroundMode = SubtitleBackgroundMode.DARK_BOX,
+        edgeStyle = SubtitleEdgeStyle.SHADOW_SOFT,
+        backdropOpacity = 0.58f,
+        textScale = 1.0f,
+        dualLineRecommended = false,
+    );
+
+    companion object {
+        val selectablePresets: List<SubtitleStylePreset>
+            get() = entries.filter { it != CUSTOM }
+    }
+}
+
+data class EpisodeCarouselState(
+    val seriesTitle: String = "",
+    val episodes: List<VideoItem> = emptyList(),
+    val seasons: List<Int> = emptyList(),
+    val selectedSeason: Int? = null,
+    val currentVideoUri: String = "",
+) {
+    val visibleEpisodes: List<VideoItem>
+        get() = if (selectedSeason == null) {
+            episodes
+        } else {
+            episodes.filter { it.seasonNumber == selectedSeason }
+        }
+}
+
 data class LinkedFolder(
     val treeUri: String,
     val displayName: String,
@@ -1200,9 +1389,24 @@ data class UserPlayerSettings(
     val defaultSpeed: Float = 1.0f,
     val subtitleTextScale: Float = 1.0f,
     val subtitleBackdropOpacity: Float = 0.58f,
+    val subtitleStylePreset: SubtitleStylePreset = SubtitleStylePreset.CINEMA_CLASSIC,
+    val subtitleColorPreset: SubtitleColorPreset = SubtitleColorPreset.PURE_WHITE,
+    val subtitleFontStyle: SubtitleFontStyle = SubtitleFontStyle.MODERN_SANS,
+    val subtitleBackgroundMode: SubtitleBackgroundMode = SubtitleBackgroundMode.DARK_BOX,
+    val subtitleEdgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.SHADOW_SOFT,
+    val subtitleVerticalPosition: SubtitleVerticalPosition = SubtitleVerticalPosition.BOTTOM,
+    val subtitleBottomMarginDp: Int = 24,
+    val subtitleDualLineMode: Boolean = false,
+    val audioChannelMixMode: AudioChannelMixMode = AudioChannelMixMode.ORIGINAL,
+    val audioDialogueBoost: Boolean = false,
+    val audioNightModeDrc: Boolean = false,
+    val preferHdrSurfaceView: Boolean = true,
+    val offlineSubtitleSourceLang: OfflineSubtitleLanguage = OfflineSubtitleLanguage.JAPANESE,
+    val offlineSubtitleTargetLang: OfflineSubtitleLanguage = OfflineSubtitleLanguage.SPANISH,
     val dailyGoalMinutes: Int = 60,
 
     // 5. Biblioteca e IA de Metadatos
+    val enableDemoVideo: Boolean = true,
     val defaultCatalogSort: SortOption = SortOption.RECENT,
     val scanMediaStoreVideos: Boolean = true,
     val minVideoDurationSeconds: Int = 0,

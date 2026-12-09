@@ -11,6 +11,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MimeTypes
+import com.example.core.model.MediaCategory
+import com.example.core.model.MetadataSource
 import com.example.core.sandbox.SandboxId
 import com.example.core.sandbox.SandboxResult
 import com.example.core.sandbox.SandboxSupervisor
@@ -55,6 +57,42 @@ class FolderScannerSandbox(
                 demoDir.deleteRecursively()
             }
         }
+    }
+
+    fun createBundledDemoVideoEntity(): VideoEntryEntity {
+        val pkg = context.packageName
+        val videoUri = "android.resource://$pkg/raw/luma_demo_30s"
+        val subtitleUri = "android.resource://$pkg/raw/luma_demo_30s_sub"
+        return VideoEntryEntity(
+            uri = videoUri,
+            folderUri = DEMO_FOLDER_URI,
+            folderName = "Demo LumaCine",
+            title = "LumaCine Demo 2K",
+            fileName = "LumaCine_Demo_2K_60fps_30s.mp4",
+            containerFormat = "MP4",
+            durationMs = 30_000L,
+            sizeBytes = 2_398_013L,
+            width = 2560,
+            height = 1440,
+            thumbnailPath = null,
+            accentColorArgb = 0xFF35C5F4L,
+            sidecarSubtitleUri = subtitleUri,
+            sidecarSubtitleMime = MimeTypes.APPLICATION_SUBRIP,
+            dateAddedMs = 1_733_700_000_000L,
+            isPinnedDirectPick = false,
+            detectedCategory = MediaCategory.MOVIES.name,
+            synopsis = "Video de prueba nativo 2K (2560×1440 a 60 fps) de 30 segundos con audio estéreo y subtítulos integrados para probar HDR, zoom inteligente, mezclador de audio y traducción offline.",
+            studioOrAuthor = "LumaCine Reference",
+            releaseYear = 2026,
+            genres = "Demo • 2K 60fps • Estéreo",
+            metadataSource = MetadataSource.LOCAL.name,
+            identificationConfidence = 1.0f,
+            isMetadataLocked = false,
+        )
+    }
+
+    companion object {
+        const val DEMO_FOLDER_URI = "demo://bundled"
     }
 
     suspend fun linkAndScanFolder(treeUri: Uri): SandboxResult<ScannedFolderPayload> {

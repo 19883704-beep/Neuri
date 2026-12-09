@@ -40,12 +40,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
@@ -71,6 +74,7 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -131,9 +135,13 @@ import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.example.ui.components.LumaEnhancedIcon
 import com.example.R
 import com.example.core.model.PlayerOrientationMode
+import com.example.core.model.SubtitleVerticalPosition
+import com.example.core.model.UserPlayerSettings
 import com.example.core.model.VideoAspectMode
 import com.example.core.util.FormatUtils
 import com.example.sandbox.pip.PipCoordinator
+import com.example.sandbox.player.PlayerTimelineState
+import com.example.sandbox.subtitles.OfflineLiveSubtitleSandbox
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -146,6 +154,7 @@ import com.example.ui.theme.NetflixSurface
 import com.example.ui.theme.NetflixSurfaceElevated
 import com.example.ui.theme.NetflixTrackInactive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 
@@ -252,6 +261,21 @@ fun PlayerScreen(
             val controller = WindowCompat.getInsetsController(window, view)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = window.attributes
+                val desiredCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                if (lp.layoutInDisplayCutoutMode != desiredCutoutMode) {
+                    lp.layoutInDisplayCutoutMode = desiredCutoutMode
+                    window.attributes = lp
+                }
+            }
             if (!state.controlsVisible || state.isLocked || state.isInPipMode) {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
@@ -392,15 +416,15 @@ fun PlayerScreen(
         val boxWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val boxHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        // 1. Hardware 120FPS Video Surface Plane
+        // 1. Hardware 120FPS / 10-bit HDR Video Surface Plane
         val currentPlayer = player
         if (currentPlayer != null) {
             val contentScale = when (state.aspectMode) {
                 VideoAspectMode.FIT -> ContentScale.Fit
                 VideoAspectMode.FILL -> ContentScale.Crop
                 VideoAspectMode.ZOOM -> ContentScale.Crop
-                VideoAspectMode.RATIO_16_9 -> ContentScale.FillBounds
-                VideoAspectMode.RATIO_21_9 -> ContentScale.FillBounds
+                VideoAspectMode.RATIO_16_9 -> ContentScale.Crop
+                VideoAspectMode.RATIO_21_9 -> ContentScale.Crop
             }
             val aspectModifier = when (state.aspectMode) {
                 VideoAspectMode.RATIO_16_9 -> Modifier.aspectRatio(16f / 9f)
@@ -408,12 +432,17 @@ fun PlayerScreen(
                 else -> Modifier.fillMaxSize()
             }
 
-            val surfaceType = if (state.engine.tunnelingEnabled) {
+            val wantsHdrSurface = state.settings.preferHdrSurfaceView || state.engine.tunnelingEnabled
+            val requiresLegacyTextureZoom = wantsHdrSurface &&
+                !state.engine.tunnelingEnabled &&
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
+                pinchZoomScale > 1.02f
+            val surfaceType = if (wantsHdrSurface && !requiresLegacyTextureZoom) {
                 SURFACE_TYPE_SURFACE_VIEW
             } else {
                 SURFACE_TYPE_TEXTURE_VIEW
             }
-            val zoomScale = if (surfaceType == SURFACE_TYPE_TEXTURE_VIEW) {
+            val zoomScale = if (!state.engine.tunnelingEnabled) {
                 val baseAspectZoom = if (state.aspectMode == VideoAspectMode.ZOOM) 1.18f else 1.0f
                 (baseAspectZoom * pinchZoomScale).coerceIn(1.0f, 2.8f)
             } else {
@@ -449,34 +478,61 @@ fun PlayerScreen(
             }
         }
 
-        // 2. Subtitle Overlay (Clean Cinema Cues)
-        if (state.engine.subtitlesEnabled && state.engine.activeCues.isNotEmpty()) {
-            val targetSubtitleBottom = when {
-                state.isInPipMode -> 16.dp
+        // 2. Subtitle Overlay (Multi-Style Cinema Cues + Offline Dual-Line AI Subtitles)
+        val dualSubtitleOutput = OfflineLiveSubtitleSandbox.buildDualDisplay(
+            state = state.offlineSubtitles,
+            dualLineEnabled = state.settings.subtitleDualLineMode,
+        )
+        val offlineLines = dualSubtitleOutput.primaryLines
+        val offlineSecondaryOriginLines = dualSubtitleOutput.secondaryOriginLines
+        val showNormalCues = state.engine.subtitlesEnabled && state.engine.activeCues.isNotEmpty() && offlineLines.isEmpty()
+        if (showNormalCues || offlineLines.isNotEmpty()) {
+            val baseBottomClearance = when {
+                state.isInPipMode -> 12.dp
+                state.activeSheet == PlayerSheet.CHAPTERS -> 190.dp
                 state.activeSheet == PlayerSheet.AUDIO_SUBTITLES ||
                     state.activeSheet == PlayerSheet.AUDIO ||
-                    state.activeSheet == PlayerSheet.SUBTITLES -> 178.dp
-                state.activeSheet != PlayerSheet.NONE -> 150.dp
+                    state.activeSheet == PlayerSheet.SUBTITLES -> 252.dp
+                state.activeSheet != PlayerSheet.NONE -> 154.dp
                 state.controlsVisible -> 128.dp
-                else -> 28.dp
+                else -> state.settings.subtitleBottomMarginDp.coerceIn(8, 72).dp
+            }
+            val effectiveBottomClearance = when (state.settings.subtitleVerticalPosition) {
+                SubtitleVerticalPosition.BOTTOM -> baseBottomClearance
+                SubtitleVerticalPosition.LOWER_MID -> {
+                    val midBoost = (maxHeight * 0.16f).coerceAtLeast(56.dp)
+                    if (state.activeSheet != PlayerSheet.NONE) baseBottomClearance else baseBottomClearance + midBoost
+                }
+                SubtitleVerticalPosition.TOP -> 0.dp
             }
             val animatedSubtitleBottom by animateDpAsState(
-                targetValue = targetSubtitleBottom,
+                targetValue = effectiveBottomClearance,
                 animationSpec = LumaTransitions.dpSpec(visualConfig, baseMs = 200),
                 label = "subtitle_bottom_clearance",
             )
-            SubtitleCuesOverlay(
-                cues = state.engine.activeCues,
-                textScale = state.settings.subtitleTextScale,
-                backdropOpacity = state.settings.subtitleBackdropOpacity,
-                isInPip = state.isInPipMode,
-                modifier = Modifier
+            val topSubtitlePadding by animateDpAsState(
+                targetValue = if (state.controlsVisible && state.activeSheet == PlayerSheet.NONE && !state.isInPipMode) 64.dp else 18.dp,
+                animationSpec = LumaTransitions.dpSpec(visualConfig, baseMs = 200),
+                label = "subtitle_top_clearance",
+            )
+            val subtitleModifier = if (state.settings.subtitleVerticalPosition == SubtitleVerticalPosition.TOP) {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = topSubtitlePadding, start = 24.dp, end = 24.dp)
+            } else {
+                Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(
-                        bottom = animatedSubtitleBottom,
-                        start = 28.dp,
-                        end = 28.dp,
-                    ),
+                    .padding(bottom = animatedSubtitleBottom, start = 24.dp, end = 24.dp)
+            }
+
+            SubtitleCuesOverlay(
+                cues = if (showNormalCues) state.engine.activeCues else emptyList(),
+                offlineLines = offlineLines,
+                offlineSecondaryOriginLines = offlineSecondaryOriginLines,
+                settings = state.settings,
+                isInPip = state.isInPipMode,
+                modifier = subtitleModifier,
             )
         }
 
@@ -487,8 +543,8 @@ fun PlayerScreen(
                 isLocked = state.isLocked,
                 boxWidthPx = boxWidthPx,
                 boxHeightPx = boxHeightPx,
-                durationMs = state.engine.durationMs,
-                currentPositionMs = state.engine.positionMs,
+                durationProvider = { viewModel.timelineState.value.durationMs },
+                positionProvider = { viewModel.timelineState.value.positionMs },
                 isPlayingNow = state.engine.isPlaying,
                 tunnelingEnabled = state.engine.tunnelingEnabled,
                 settings = state.settings,
@@ -809,124 +865,49 @@ fun PlayerScreen(
                     )
                 }
 
-                // Bottom Deck: Thin Netflix Red Scrubber + 4 Minimal White Action Buttons
-                Column(
+                // Bottom Deck: Thin Scrubber + 5 Minimal White Action Buttons (Velocidad, Bloquear, Capítulos, Audio y subtítulos, Ajustar)
+                PlayerBottomTimelineDeck(
+                    timelineFlow = viewModel.timelineState,
+                    isScrubbingBar = isScrubbingBar,
+                    scrubberPositionMs = scrubberPositionMs,
+                    playbackSpeed = state.engine.playbackSpeed,
+                    aspectModeLabel = state.aspectMode.label,
+                    pinchZoomScale = pinchZoomScale,
+                    playerAccent = playerAccent,
+                    secondaryScrubberAccent = if (state.settings.useGlobalAccentInPlayer && visualConfig.enableDualPalette) {
+                        visualConfig.secondaryAccentColor
+                    } else {
+                        null
+                    },
+                    enableHaptics = state.settings.enablePlayerHaptics,
+                    onScrub = { targetMs ->
+                        isScrubbingBar = true
+                        scrubberPositionMs = targetMs
+                    },
+                    onScrubFinished = { targetMs ->
+                        viewModel.seekTo(targetMs)
+                        isScrubbingBar = false
+                    },
+                    onOpenSpeed = { viewModel.openSheet(PlayerSheet.SPEED) },
+                    onLock = {
+                        if (state.settings.enablePlayerHaptics) {
+                            if (hapticEngine != null) {
+                                hapticEngine.perform(LumaHapticEvent.WINDOW_OPEN, visualConfig)
+                            } else {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        }
+                        viewModel.toggleLock()
+                    },
+                    onOpenChapters = { viewModel.openSheet(PlayerSheet.CHAPTERS) },
+                    onOpenAudioSubtitles = { viewModel.openSheet(PlayerSheet.AUDIO_SUBTITLES) },
+                    onOpenAspect = { viewModel.openSheet(PlayerSheet.ASPECT) },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    val totalDuration = state.engine.durationMs.coerceAtLeast(1L)
-                    val displayedPos = if (isScrubbingBar) scrubberPositionMs else state.engine.positionMs
-                    val remainingMs = (totalDuration - displayedPos).coerceAtLeast(0L)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = FormatUtils.formatDuration(displayedPos),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = Color.White.copy(alpha = 0.92f),
-                        )
-
-                        val secondaryScrubberAccent = if (state.settings.useGlobalAccentInPlayer && visualConfig.enableDualPalette) {
-                            visualConfig.secondaryAccentColor
-                        } else {
-                            null
-                        }
-                        NetflixTimelineScrubber(
-                            positionMs = displayedPos,
-                            durationMs = totalDuration,
-                            isScrubbing = isScrubbingBar,
-                            accentColor = playerAccent,
-                            secondaryAccentColor = secondaryScrubberAccent,
-                            enableHaptics = state.settings.enablePlayerHaptics,
-                            onScrub = { targetMs ->
-                                isScrubbingBar = true
-                                scrubberPositionMs = targetMs
-                            },
-                            onScrubFinished = { targetMs ->
-                                viewModel.seekTo(targetMs)
-                                isScrubbingBar = false
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("player_scrubber"),
-                        )
-
-                        Text(
-                            text = "-${FormatUtils.formatDuration(remainingMs)}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = Color.White.copy(alpha = 0.85f),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 680.dp)
-                            .align(Alignment.CenterHorizontally),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val speedStr = if (abs(state.engine.playbackSpeed - 1.0f) < 0.01f) {
-                            stringResource(R.string.player_speed_label)
-                        } else {
-                            String.format(Locale.US, "Velocidad (%.2gx)", state.engine.playbackSpeed)
-                        }
-                        NetflixBottomAction(
-                            icon = Icons.Rounded.Speed,
-                            label = speedStr,
-                            testTag = "speed_button",
-                            onClick = { viewModel.openSheet(PlayerSheet.SPEED) },
-                        )
-
-                        NetflixBottomAction(
-                            icon = Icons.Rounded.LockOpen,
-                            label = stringResource(R.string.player_lock),
-                            testTag = "lock_controls_button",
-                            onClick = {
-                                if (state.settings.enablePlayerHaptics) {
-                                    if (hapticEngine != null) {
-                                        hapticEngine.perform(LumaHapticEvent.WINDOW_OPEN, visualConfig)
-                                    } else {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                }
-                                viewModel.toggleLock()
-                            },
-                        )
-
-                        NetflixBottomAction(
-                            icon = Icons.Rounded.Subtitles,
-                            label = stringResource(R.string.player_audio_subtitles),
-                            testTag = "audio_subtitles_button",
-                            onClick = { viewModel.openSheet(PlayerSheet.AUDIO_SUBTITLES) },
-                        )
-
-                        val aspectLabel = if (pinchZoomScale > 1.03f) {
-                            "${state.aspectMode.label} · ${(pinchZoomScale * 100).toInt()}%"
-                        } else {
-                            state.aspectMode.label
-                        }
-                        NetflixBottomAction(
-                            icon = Icons.Rounded.AspectRatio,
-                            label = aspectLabel,
-                            testTag = "aspect_button",
-                            onClick = { viewModel.openSheet(PlayerSheet.ASPECT) },
-                        )
-                    }
-                }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                )
             }
         }
 
@@ -1005,11 +986,14 @@ fun PlayerScreen(
         ) {
             val scrimInteraction = remember { MutableInteractionSource() }
             val panelInteraction = remember { MutableInteractionSource() }
+            val isFullBleedBottomSheet = state.activeSheet == PlayerSheet.CHAPTERS ||
+                state.activeSheet == PlayerSheet.AUDIO_SUBTITLES ||
+                state.activeSheet == PlayerSheet.AUDIO ||
+                state.activeSheet == PlayerSheet.SUBTITLES
             val panelMaxWidth = when (state.activeSheet) {
                 PlayerSheet.SPEED -> 380.dp
-                PlayerSheet.ASPECT, PlayerSheet.SETTINGS -> 400.dp
-                PlayerSheet.AUDIO_SUBTITLES, PlayerSheet.AUDIO, PlayerSheet.SUBTITLES -> 460.dp
-                PlayerSheet.NONE -> 380.dp
+                PlayerSheet.ASPECT, PlayerSheet.SETTINGS -> 430.dp
+                else -> 4000.dp
             }
             Box(
                 modifier = Modifier
@@ -1028,66 +1012,138 @@ fun PlayerScreen(
                     ),
             ) {
                 Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .widthIn(max = panelMaxWidth)
-                        .fillMaxWidth()
-                        .clickable(
-                            interactionSource = panelInteraction,
-                            indication = null,
-                            onClick = {},
-                        ),
-                    shape = RoundedCornerShape(14.dp),
-                    color = NetflixSurface.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.11f)),
+                    modifier = if (isFullBleedBottomSheet) {
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = panelInteraction,
+                                indication = null,
+                                onClick = {},
+                            )
+                    } else {
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .widthIn(max = panelMaxWidth)
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = panelInteraction,
+                                indication = null,
+                                onClick = {},
+                            )
+                    },
+                    shape = if (isFullBleedBottomSheet) {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    } else {
+                        RoundedCornerShape(14.dp)
+                    },
+                    color = if (isFullBleedBottomSheet) {
+                        Color(0xFF0E1015).copy(alpha = 0.92f)
+                    } else {
+                        NetflixSurface.copy(alpha = 0.94f)
+                    },
+                    border = if (isFullBleedBottomSheet) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.11f)),
                     shadowElevation = 18.dp,
                 ) {
-                    when (state.activeSheet) {
-                        PlayerSheet.AUDIO,
-                        PlayerSheet.SUBTITLES,
-                        PlayerSheet.AUDIO_SUBTITLES,
-                        -> AudioAndSubtitlesSheetContent(
-                            audioTracks = state.engine.audioTracks,
-                            subtitleTracks = state.engine.subtitleTracks,
-                            subtitlesEnabled = state.engine.subtitlesEnabled,
-                            settings = state.settings,
-                            accentColor = playerAccent,
-                            onSelectAudioTrack = { g, t -> viewModel.selectAudioTrack(g, t) },
-                            onSelectSubtitleTrack = { g, t -> viewModel.selectSubtitleTrack(g, t) },
-                            onDisableSubtitles = viewModel::disableSubtitles,
-                            onLoadExternalSubtitle = { externalSubLauncher.launch(arrayOf("*/*")) },
-                            onChangeScale = viewModel::updateSubtitleScale,
-                            onChangeBackdrop = viewModel::updateSubtitleBackdropOpacity,
-                            onClose = viewModel::closeSheet,
-                        )
+                    Box(
+                        modifier = when {
+                            state.activeSheet == PlayerSheet.CHAPTERS -> Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                .padding(bottom = 8.dp)
+                            isFullBleedBottomSheet -> Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                                )
+                            else -> Modifier.fillMaxWidth()
+                        },
+                    ) {
+                        if (isFullBleedBottomSheet) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(Color.White.copy(alpha = 0.10f)),
+                            )
+                        }
 
-                        PlayerSheet.SPEED -> SpeedSheetContent(
-                            currentSpeed = state.engine.playbackSpeed,
-                            accentColor = playerAccent,
-                            onSelectSpeed = viewModel::setSpeed,
-                            onClose = viewModel::closeSheet,
-                        )
+                        when (state.activeSheet) {
+                            PlayerSheet.AUDIO,
+                            PlayerSheet.SUBTITLES,
+                            PlayerSheet.AUDIO_SUBTITLES,
+                            -> AudioAndSubtitlesSheetContent(
+                                audioTracks = state.engine.audioTracks,
+                                subtitleTracks = state.engine.subtitleTracks,
+                                subtitlesEnabled = state.engine.subtitlesEnabled,
+                                engineState = state.engine,
+                                offlineSubtitleState = state.offlineSubtitles,
+                                settings = state.settings,
+                                accentColor = playerAccent,
+                                onSelectAudioTrack = { g, t -> viewModel.selectAudioTrack(g, t) },
+                                onSelectSubtitleTrack = { g, t -> viewModel.selectSubtitleTrack(g, t) },
+                                onDisableSubtitles = viewModel::disableSubtitles,
+                                onLoadExternalSubtitle = { externalSubLauncher.launch(arrayOf("*/*")) },
+                                onApplySubtitlePreset = viewModel::applySubtitleStylePreset,
+                                onSelectSubtitleColor = viewModel::updateSubtitleColorPreset,
+                                onSelectSubtitleFont = viewModel::updateSubtitleFontStyle,
+                                onSelectSubtitleBackgroundMode = viewModel::updateSubtitleBackgroundMode,
+                                onSelectSubtitleEdgeStyle = viewModel::updateSubtitleEdgeStyle,
+                                onSelectSubtitleVerticalPosition = viewModel::updateSubtitleVerticalPosition,
+                                onSelectSubtitleBottomMarginDp = viewModel::updateSubtitleBottomMarginDp,
+                                onChangeScale = viewModel::updateSubtitleScale,
+                                onChangeBackdrop = viewModel::updateSubtitleBackdropOpacity,
+                                onToggleSubtitleDualLine = viewModel::updateSubtitleDualLineMode,
+                                onSelectAudioMixMode = viewModel::setAudioMixMode,
+                                onToggleDialogueBoost = viewModel::setDialogueBoost,
+                                onToggleNightModeDrc = viewModel::setNightModeDrc,
+                                onToggleOfflineSubtitles = viewModel::setOfflineLiveSubtitlesEnabled,
+                                onSelectOfflineLanguages = viewModel::setOfflineSubtitleLanguages,
+                                onPrepareOfflinePacks = viewModel::prepareOfflineLanguagePacks,
+                                onClose = viewModel::closeSheet,
+                            )
 
-                        PlayerSheet.ASPECT,
-                        PlayerSheet.SETTINGS,
-                        -> AspectAndDecoderSheetContent(
-                            aspectMode = state.aspectMode,
-                            decoderPreference = state.settings.decoderPreference,
-                            accentColor = playerAccent,
-                            onSelectAspect = {
-                                pinchZoomScale = 1.0f
-                                viewModel.setAspectMode(it)
-                            },
-                            onSelectDecoder = {
-                                viewModel.updateDecoderPreference(it)
-                                viewModel.closeSheet()
-                            },
-                            onClose = viewModel::closeSheet,
-                        )
+                            PlayerSheet.CHAPTERS -> EpisodeCarouselSheetContent(
+                                carouselState = state.episodeCarousel,
+                                accentColor = playerAccent,
+                                onSelectSeason = viewModel::selectCarouselSeason,
+                                onSelectEpisode = viewModel::switchEpisode,
+                            )
 
-                        PlayerSheet.NONE -> Unit
+                            PlayerSheet.SPEED -> SpeedSheetContent(
+                                currentSpeed = state.engine.playbackSpeed,
+                                accentColor = playerAccent,
+                                onSelectSpeed = viewModel::setSpeed,
+                                onClose = viewModel::closeSheet,
+                            )
+
+                            PlayerSheet.ASPECT,
+                            PlayerSheet.SETTINGS,
+                            -> AspectAndDecoderSheetContent(
+                                aspectMode = state.aspectMode,
+                                decoderPreference = state.settings.decoderPreference,
+                                engineState = state.engine,
+                                settings = state.settings,
+                                accentColor = playerAccent,
+                                onSelectAspect = {
+                                    pinchZoomScale = 1.0f
+                                    viewModel.setAspectMode(it)
+                                },
+                                onSelectDecoder = {
+                                    viewModel.updateDecoderPreference(it)
+                                    viewModel.closeSheet()
+                                },
+                                onSelectPreferHdrSurfaceView = viewModel::setPreferHdrSurfaceView,
+                                onSelectBufferProfile = viewModel::setBufferProfile,
+                                onSelectSeekPrecision = viewModel::setSeekPrecisionMode,
+                                onClose = viewModel::closeSheet,
+                            )
+
+                            PlayerSheet.NONE -> Unit
+                        }
                     }
                 }
             }
@@ -1151,6 +1207,156 @@ private fun NetflixTransportIcon(
 }
 
 @Composable
+private fun PlayerBottomTimelineDeck(
+    timelineFlow: StateFlow<PlayerTimelineState>,
+    isScrubbingBar: Boolean,
+    scrubberPositionMs: Long,
+    playbackSpeed: Float,
+    aspectModeLabel: String,
+    pinchZoomScale: Float,
+    playerAccent: Color,
+    secondaryScrubberAccent: Color?,
+    enableHaptics: Boolean,
+    onScrub: (Long) -> Unit,
+    onScrubFinished: (Long) -> Unit,
+    onOpenSpeed: () -> Unit,
+    onLock: () -> Unit,
+    onOpenChapters: () -> Unit,
+    onOpenAudioSubtitles: () -> Unit,
+    onOpenAspect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val timeline by timelineFlow.collectAsStateWithLifecycle()
+    val totalDuration = timeline.durationMs.coerceAtLeast(1L)
+    val displayedPos = if (isScrubbingBar) scrubberPositionMs else timeline.positionMs
+    val remainingMs = (totalDuration - displayedPos).coerceAtLeast(0L)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (isScrubbingBar) {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NetflixSurfaceElevated.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, playerAccent.copy(alpha = 0.7f)),
+                ) {
+                    Text(
+                        text = FormatUtils.formatDuration(displayedPos),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = FormatUtils.formatDuration(displayedPos),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = Color.White.copy(alpha = 0.92f),
+            )
+
+            NetflixTimelineScrubber(
+                positionMs = displayedPos,
+                bufferedPositionMs = timeline.bufferedPositionMs,
+                durationMs = totalDuration,
+                isScrubbing = isScrubbingBar,
+                accentColor = playerAccent,
+                secondaryAccentColor = secondaryScrubberAccent,
+                enableHaptics = enableHaptics,
+                onScrub = onScrub,
+                onScrubFinished = onScrubFinished,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("player_scrubber"),
+            )
+
+            Text(
+                text = "-${FormatUtils.formatDuration(remainingMs)}",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = Color.White.copy(alpha = 0.85f),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 760.dp)
+                .align(Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val speedStr = if (abs(playbackSpeed - 1.0f) < 0.01f) {
+                stringResource(R.string.player_speed_label)
+            } else {
+                String.format(Locale.US, "%.2gx", playbackSpeed)
+            }
+            NetflixBottomAction(
+                icon = Icons.Rounded.Speed,
+                label = speedStr,
+                testTag = "speed_button",
+                onClick = onOpenSpeed,
+            )
+
+            NetflixBottomAction(
+                icon = Icons.Rounded.LockOpen,
+                label = stringResource(R.string.player_lock),
+                testTag = "lock_controls_button",
+                onClick = onLock,
+            )
+
+            NetflixBottomAction(
+                icon = Icons.Rounded.VideoLibrary,
+                label = stringResource(R.string.player_chapters),
+                testTag = "chapters_button",
+                onClick = onOpenChapters,
+            )
+
+            NetflixBottomAction(
+                icon = Icons.Rounded.Subtitles,
+                label = stringResource(R.string.player_audio_subtitles),
+                testTag = "audio_subtitles_button",
+                onClick = onOpenAudioSubtitles,
+            )
+
+            val aspectLabel = if (pinchZoomScale > 1.03f) {
+                "$aspectModeLabel · ${(pinchZoomScale * 100).toInt()}%"
+            } else {
+                aspectModeLabel
+            }
+            NetflixBottomAction(
+                icon = Icons.Rounded.AspectRatio,
+                label = aspectLabel,
+                testTag = "aspect_button",
+                onClick = onOpenAspect,
+            )
+        }
+    }
+}
+
+@Composable
 private fun NetflixBottomAction(
     icon: ImageVector,
     label: String,
@@ -1162,25 +1368,26 @@ private fun NetflixBottomAction(
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(horizontal = 7.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         LumaEnhancedIcon(
             imageVector = icon,
             contentDescription = label,
             tint = Color.White,
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
             ),
             color = Color.White,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1188,6 +1395,7 @@ private fun NetflixBottomAction(
 @Composable
 private fun NetflixTimelineScrubber(
     positionMs: Long,
+    bufferedPositionMs: Long,
     durationMs: Long,
     isScrubbing: Boolean,
     accentColor: Color,
@@ -1201,6 +1409,7 @@ private fun NetflixTimelineScrubber(
     val hapticEngine = LocalLumaHapticEngine.current
     val safeDuration = durationMs.coerceAtLeast(1L)
     val fraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val bufferedFraction = (bufferedPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(fraction, 1f)
     var draggingActive by remember { mutableStateOf(false) }
     var latestTargetMs by remember { mutableLongStateOf(positionMs) }
 
@@ -1273,6 +1482,17 @@ private fun NetflixTimelineScrubber(
                 size = Size(usableWidth, trackH),
                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
             )
+
+            // Buffered progress rail
+            val bufferedWidth = (usableWidth * bufferedFraction).coerceIn(0f, usableWidth)
+            if (bufferedWidth > 0f) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.24f),
+                    topLeft = Offset(0f, centerY - trackH / 2f),
+                    size = Size(bufferedWidth, trackH),
+                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+                )
+            }
 
             // Active accent progress (dual gradient when enabled)
             val activeWidth = (usableWidth * fraction).coerceIn(0f, usableWidth)
@@ -1398,8 +1618,9 @@ private fun NetflixBrightnessSlider(
 @Composable
 private fun SubtitleCuesOverlay(
     cues: List<Cue>,
-    textScale: Float,
-    backdropOpacity: Float,
+    offlineLines: List<String>,
+    offlineSecondaryOriginLines: List<String>,
+    settings: UserPlayerSettings,
     isInPip: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -1408,40 +1629,43 @@ private fun SubtitleCuesOverlay(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        cues.forEach { cue ->
-            val bitmap = cue.bitmap
-            val text = cue.text?.toString()?.trim()
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Subtítulo gráfico",
-                    modifier = Modifier.fillMaxWidth(0.75f),
-                    contentScale = ContentScale.Fit,
-                )
-            } else if (!text.isNullOrEmpty()) {
-                val baseFontSize = if (isInPip) 11f else 18f * textScale
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = backdropOpacity))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = baseFontSize.sp,
-                            lineHeight = (baseFontSize * 1.30f).sp,
-                            fontWeight = FontWeight.Medium,
-                            shadow = Shadow(
-                                color = Color.Black,
-                                offset = Offset(1f, 2f),
-                                blurRadius = 4f,
-                            ),
-                        ),
-                        color = InkPrimary,
-                        textAlign = TextAlign.Center,
+        val baseFontSize = if (isInPip) 11f else 18f
+        if (offlineLines.isNotEmpty()) {
+            StyledSubtitleBlock(
+                primaryLines = offlineLines,
+                secondaryOriginLines = offlineSecondaryOriginLines,
+                colorPreset = settings.subtitleColorPreset,
+                fontStyle = settings.subtitleFontStyle,
+                backgroundMode = settings.subtitleBackgroundMode,
+                edgeStyle = settings.subtitleEdgeStyle,
+                textScale = if (isInPip) 1.0f else settings.subtitleTextScale,
+                backdropOpacity = settings.subtitleBackdropOpacity,
+                baseFontSizeSp = baseFontSize,
+            )
+        } else {
+            val bitmapCues = cues.filter { it.bitmap != null }
+            val textLines = cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }
+            bitmapCues.forEach { cue ->
+                cue.bitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Subtítulo gráfico",
+                        modifier = Modifier.fillMaxWidth(0.75f),
+                        contentScale = ContentScale.Fit,
                     )
                 }
+            }
+            if (textLines.isNotEmpty()) {
+                StyledSubtitleBlock(
+                    primaryLines = textLines,
+                    colorPreset = settings.subtitleColorPreset,
+                    fontStyle = settings.subtitleFontStyle,
+                    backgroundMode = settings.subtitleBackgroundMode,
+                    edgeStyle = settings.subtitleEdgeStyle,
+                    textScale = if (isInPip) 1.0f else settings.subtitleTextScale,
+                    backdropOpacity = settings.subtitleBackdropOpacity,
+                    baseFontSizeSp = baseFontSize,
+                )
             }
         }
     }

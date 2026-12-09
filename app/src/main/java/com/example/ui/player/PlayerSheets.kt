@@ -18,9 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -34,10 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,11 +75,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.model.AudioChannelMixMode
 import com.example.core.model.AudioTrackInfo
+import com.example.core.model.BufferProfile
 import com.example.core.model.DecoderPreference
+import com.example.core.model.OfflineSubtitleLanguage
+import com.example.core.model.SeekPrecisionMode
 import com.example.core.model.SubtitleTrackInfo
 import com.example.core.model.UserPlayerSettings
 import com.example.core.model.VideoAspectMode
+import com.example.sandbox.player.PlayerEngineState
+import com.example.sandbox.subtitles.OfflineLiveSubtitleSandbox
+import com.example.sandbox.subtitles.OfflineSubtitleState
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LocalLumaVisualConfig
 import com.example.ui.theme.LumaTransitions
@@ -86,457 +95,18 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val SheetCardBg = Color(0xFF1C1C1C)
-private val SheetCardBgSubtle = Color(0xFF171717)
-private val SheetSubtleBorder = Color(0x18FFFFFF)
+internal val SheetCardBg = Color(0xFF1A1D24)
+internal val SheetCardBgSubtle = Color(0xFF13161C)
+internal val SheetSubtleBorder = Color(0x1CFFFFFF)
 
-private fun activeSheetSurfaceColor(accent: Color): Color = Color(
+internal fun activeSheetSurfaceColor(accent: Color): Color = Color(
     red = 0.09f + accent.red * 0.14f,
     green = 0.09f + accent.green * 0.14f,
     blue = 0.09f + accent.blue * 0.14f,
     alpha = 1f,
 )
 
-@Composable
-fun AudioAndSubtitlesSheetContent(
-    audioTracks: List<AudioTrackInfo>,
-    subtitleTracks: List<SubtitleTrackInfo>,
-    subtitlesEnabled: Boolean,
-    settings: UserPlayerSettings,
-    accentColor: Color = NetflixRed,
-    onSelectAudioTrack: (Int, Int) -> Unit,
-    onSelectSubtitleTrack: (Int, Int) -> Unit,
-    onDisableSubtitles: () -> Unit,
-    onLoadExternalSubtitle: () -> Unit,
-    onChangeScale: (Float) -> Unit,
-    onChangeBackdrop: (Float) -> Unit,
-    onClose: () -> Unit,
-) {
-    val visualConfig = LocalLumaVisualConfig.current
-    val activeCardBg = remember(accentColor) { activeSheetSurfaceColor(accentColor) }
-    var showStyleControls by remember { mutableStateOf(false) }
-    var compactTabIndex by remember { mutableIntStateOf(if (subtitlesEnabled) 1 else 0) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        // Compact header bar: Title + SRT/VTT + Style Toggle + Close
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 3.dp, height = 13.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accentColor),
-                )
-                Text(
-                    text = "Audio y subtítulos",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                    ),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onLoadExternalSubtitle)
-                        .testTag("load_external_subtitle_button"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = SheetCardBg,
-                        border = BorderStroke(1.dp, SheetSubtleBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Cargar subtítulo",
-                                tint = accentColor,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "SRT/VTT",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = Color.White,
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showStyleControls = !showStyleControls }
-                        .testTag("subtitle_style_toggle"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (showStyleControls) activeCardBg else SheetCardBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (showStyleControls) accentColor else SheetSubtleBorder,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Estilo de subtítulos",
-                                tint = if (showStyleControls) accentColor else InkSecondary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "Estilo",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = if (showStyleControls) Color.White else InkSecondary,
-                            )
-                        }
-                    }
-                }
-
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cerrar",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        // Responsive Track Picker: Compact 2-column on Wide/Landscape, Segmented Tabs on Narrow Portrait
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 6.dp),
-        ) {
-            val isWideLayout = maxWidth >= 380.dp
-
-            if (isWideLayout) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .heightIn(max = 122.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TrackSectionColumn(
-                        header = "AUDIO",
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        AudioTrackList(
-                            audioTracks = audioTracks,
-                            accentColor = accentColor,
-                            onSelectAudioTrack = onSelectAudioTrack,
-                            onClose = onClose,
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(Color.White.copy(alpha = 0.08f)),
-                    )
-
-                    TrackSectionColumn(
-                        header = "SUBTÍTULOS",
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        SubtitleTrackList(
-                            subtitleTracks = subtitleTracks,
-                            subtitlesEnabled = subtitlesEnabled,
-                            accentColor = accentColor,
-                            onSelectSubtitleTrack = onSelectSubtitleTrack,
-                            onDisableSubtitles = onDisableSubtitles,
-                            onClose = onClose,
-                        )
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SheetCardBgSubtle)
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        SheetSegmentTab(
-                            label = "Audio (${audioTracks.size.coerceAtLeast(1)})",
-                            selected = compactTabIndex == 0,
-                            accentColor = accentColor,
-                            onClick = { compactTabIndex = 0 },
-                            modifier = Modifier.weight(1f),
-                        )
-                        SheetSegmentTab(
-                            label = "Subtítulos (${subtitleTracks.size})",
-                            selected = compactTabIndex == 1,
-                            accentColor = accentColor,
-                            onClick = { compactTabIndex = 1 },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 124.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (compactTabIndex == 0) {
-                            AudioTrackList(
-                                audioTracks = audioTracks,
-                                accentColor = accentColor,
-                                onSelectAudioTrack = onSelectAudioTrack,
-                                onClose = onClose,
-                            )
-                        } else {
-                            SubtitleTrackList(
-                                subtitleTracks = subtitleTracks,
-                                subtitlesEnabled = subtitlesEnabled,
-                                accentColor = accentColor,
-                                onSelectSubtitleTrack = onSelectSubtitleTrack,
-                                onDisableSubtitles = onDisableSubtitles,
-                                onClose = onClose,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Collapsible Subtitle Style Strip with Compact Live Sample Preview
-        AnimatedVisibility(
-            visible = showStyleControls,
-            enter = fadeIn(LumaTransitions.floatSpec(visualConfig, 180)) + expandVertically(),
-            exit = fadeOut(LumaTransitions.floatSpec(visualConfig, 140)) + shrinkVertically(),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 6.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = SheetCardBgSubtle,
-                border = BorderStroke(1.dp, SheetSubtleBorder),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF0A0A0A))
-                            .padding(vertical = 5.dp, horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val backdropAlpha = settings.subtitleBackdropOpacity.coerceIn(0f, 0.9f)
-                        val previewBg = if (backdropAlpha > 0.02f) {
-                            Color.Black.copy(alpha = backdropAlpha)
-                        } else {
-                            Color.Transparent
-                        }
-                        Text(
-                            text = "Vista previa de subtítulos",
-                            color = Color.White,
-                            fontSize = (11.5f * settings.subtitleTextScale.coerceIn(0.75f, 1.45f)).sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(previewBg)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "Tamaño",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                            color = InkSecondary,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("Pequeño" to 0.82f, "Normal" to 1.0f, "Grande" to 1.3f).forEach { (lbl, scale) ->
-                                val selected = abs(settings.subtitleTextScale - scale) < 0.1f
-                                NetflixDarkChip(
-                                    label = lbl,
-                                    selected = selected,
-                                    accentColor = accentColor,
-                                    onClick = { onChangeScale(scale) },
-                                    showSelectedDot = false,
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "Fondo",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                            color = InkSecondary,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("Sin" to 0f, "Suave" to 0.45f, "Oscuro" to 0.78f).forEach { (lbl, alpha) ->
-                                val selected = abs(settings.subtitleBackdropOpacity - alpha) < 0.15f
-                                NetflixDarkChip(
-                                    label = lbl,
-                                    selected = selected,
-                                    accentColor = accentColor,
-                                    onClick = { onChangeBackdrop(alpha) },
-                                    showSelectedDot = false,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrackSectionColumn(
-    header: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = header,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-            ),
-            color = InkSecondary,
-            modifier = Modifier.padding(horizontal = 3.dp),
-        )
-        content()
-    }
-}
-
-@Composable
-private fun AudioTrackList(
-    audioTracks: List<AudioTrackInfo>,
-    accentColor: Color,
-    onSelectAudioTrack: (Int, Int) -> Unit,
-    onClose: () -> Unit,
-) {
-    if (audioTracks.isEmpty()) {
-        CinemaTrackCard(
-            label = "Audio predeterminado",
-            selected = true,
-            accentColor = accentColor,
-            onClick = onClose,
-        )
-    } else {
-        audioTracks.forEach { track ->
-            CinemaTrackCard(
-                label = track.label,
-                selected = track.isSelected,
-                accentColor = accentColor,
-                onClick = {
-                    onSelectAudioTrack(track.groupIndex, track.trackIndex)
-                    onClose()
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SubtitleTrackList(
-    subtitleTracks: List<SubtitleTrackInfo>,
-    subtitlesEnabled: Boolean,
-    accentColor: Color,
-    onSelectSubtitleTrack: (Int, Int) -> Unit,
-    onDisableSubtitles: () -> Unit,
-    onClose: () -> Unit,
-) {
-    CinemaTrackCard(
-        label = "Desactivados",
-        selected = !subtitlesEnabled,
-        accentColor = accentColor,
-        onClick = {
-            onDisableSubtitles()
-            onClose()
-        },
-        modifier = Modifier.testTag("disable_subtitles_option"),
-    )
-    subtitleTracks.forEach { track ->
-        CinemaTrackCard(
-            label = track.label,
-            selected = subtitlesEnabled && track.isSelected,
-            accentColor = accentColor,
-            onClick = {
-                onSelectSubtitleTrack(track.groupIndex, track.trackIndex)
-                onClose()
-            },
-        )
-    }
-}
 
 @Composable
 fun SpeedSheetContent(
@@ -564,7 +134,6 @@ fun SpeedSheetContent(
             .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Compact header with live readout badge + optional 1x reset + close
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -665,7 +234,6 @@ fun SpeedSheetContent(
             }
         }
 
-        // Slim Precision Speed Ruler (0.25x .. 2.50x, step 0.05x)
         SpeedPrecisionRuler(
             speed = localSpeed,
             accentColor = accentColor,
@@ -680,7 +248,6 @@ fun SpeedSheetContent(
                 .testTag("speed_ruler"),
         )
 
-        // Quick Preset Speed Pills (slim visual pills with full 48dp touch targets)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -816,7 +383,6 @@ private fun SpeedPrecisionRuler(
             val trackWidth = trackRight - trackLeft
             val baselineY = size.height * 0.38f
 
-            // Base rail
             drawLine(
                 color = Color.White.copy(alpha = 0.16f),
                 start = Offset(trackLeft, baselineY),
@@ -829,7 +395,6 @@ private fun SpeedPrecisionRuler(
             val thumbFrac = ((animatedSpeed - minSpeed) / (maxSpeed - minSpeed)).coerceIn(0f, 1f)
             val thumbX = trackLeft + thumbFrac * trackWidth
 
-            // Active accent fill from start up to current speed
             drawLine(
                 color = accentColor,
                 start = Offset(trackLeft, baselineY),
@@ -838,7 +403,6 @@ private fun SpeedPrecisionRuler(
                 cap = StrokeCap.Round,
             )
 
-            // Fine ruler tick marks & sparse numeric landmarks
             for (i in 0..totalSteps) {
                 val tickVal = minSpeed + i * step
                 val frac = i.toFloat() / totalSteps.toFloat()
@@ -887,7 +451,6 @@ private fun SpeedPrecisionRuler(
                 }
             }
 
-            // Active accent glowing thumb needle
             drawCircle(
                 color = accentColor.copy(alpha = 0.28f),
                 radius = 9.5.dp.toPx(),
@@ -911,19 +474,25 @@ private fun SpeedPrecisionRuler(
 fun AspectAndDecoderSheetContent(
     aspectMode: VideoAspectMode,
     decoderPreference: DecoderPreference,
+    engineState: PlayerEngineState,
+    settings: UserPlayerSettings,
     accentColor: Color = NetflixRed,
     onSelectAspect: (VideoAspectMode) -> Unit,
     onSelectDecoder: (DecoderPreference) -> Unit,
+    onSelectPreferHdrSurfaceView: (Boolean) -> Unit,
+    onSelectBufferProfile: (BufferProfile) -> Unit,
+    onSelectSeekPrecision: (SeekPrecisionMode) -> Unit,
     onClose: () -> Unit,
 ) {
     val activeCardBg = remember(accentColor) { activeSheetSurfaceColor(accentColor) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        // Header with active accent bar + live active badge + close
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -977,76 +546,208 @@ fun AspectAndDecoderSheetContent(
             }
         }
 
-        // Visual Aspect-Ratio Mini-Frame Cards
-        BoxWithConstraints(
+        // 2 Internal Tabs: Pantalla | Video y Motor
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 6.dp),
+                .padding(end = 6.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(SheetCardBgSubtle)
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            val useEqualWidth = maxWidth >= 290.dp
-            if (useEqualWidth) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    VideoAspectMode.entries.forEach { mode ->
-                        AspectVisualCard(
-                            mode = mode,
-                            selected = aspectMode == mode,
-                            accentColor = accentColor,
-                            onClick = { onSelectAspect(mode) },
-                            modifier = Modifier.weight(1f),
-                        )
+            SheetSegmentTab(
+                label = "Pantalla",
+                selected = selectedTab == 0,
+                accentColor = accentColor,
+                onClick = { selectedTab = 0 },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_aspect_screen"),
+            )
+            SheetSegmentTab(
+                label = "Video y Motor",
+                selected = selectedTab == 1,
+                accentColor = accentColor,
+                onClick = { selectedTab = 1 },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_video_engine"),
+            )
+        }
+
+        if (selectedTab == 0) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp),
+            ) {
+                val useEqualWidth = maxWidth >= 290.dp
+                if (useEqualWidth) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        VideoAspectMode.entries.forEach { mode ->
+                            AspectVisualCard(
+                                mode = mode,
+                                selected = aspectMode == mode,
+                                accentColor = accentColor,
+                                onClick = { onSelectAspect(mode) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    VideoAspectMode.entries.forEach { mode ->
-                        AspectVisualCard(
-                            mode = mode,
-                            selected = aspectMode == mode,
-                            accentColor = accentColor,
-                            onClick = { onSelectAspect(mode) },
-                            modifier = Modifier.width(62.dp),
-                        )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        VideoAspectMode.entries.forEach { mode ->
+                            AspectVisualCard(
+                                mode = mode,
+                                selected = aspectMode == mode,
+                                accentColor = accentColor,
+                                onClick = { onSelectAspect(mode) },
+                                modifier = Modifier.width(62.dp),
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Slim Decoder Engine Footer Bar
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 6.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = SheetCardBgSubtle,
-            border = BorderStroke(1.dp, SheetSubtleBorder),
-        ) {
-            Row(
+            // Compact Decoder Footer
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 1.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(end = 6.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = SheetCardBgSubtle,
+                border = BorderStroke(1.dp, SheetSubtleBorder),
             ) {
-                Text(
-                    text = "Motor",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = InkSecondary,
-                )
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    Text(
+                        text = "Motor",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = InkSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        DecoderPreference.entries.forEach { pref ->
+                            val shortLabel = when (pref) {
+                                DecoderPreference.AUTO_HARDWARE_FIRST -> "Auto"
+                                DecoderPreference.FFMPEG_PREFER -> "FFmpeg"
+                                DecoderPreference.HARDWARE_ONLY -> "Hardware"
+                            }
+                            NetflixDarkChip(
+                                label = shortLabel,
+                                selected = decoderPreference == pref,
+                                accentColor = accentColor,
+                                onClick = { onSelectDecoder(pref) },
+                                modifier = Modifier.testTag("decoder_pref_${pref.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Video, HDR, SurfaceView & Buffer Engine Inspector
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 6.dp)
+                    .heightIn(max = 215.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // Stream & Display Telemetry Card (inside sheet only, zero HUD clutter)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SheetCardBgSubtle,
+                    border = BorderStroke(1.dp, SheetSubtleBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val resStr = if (engineState.videoWidth > 0 && engineState.videoHeight > 0) {
+                            "${engineState.videoWidth}×${engineState.videoHeight}"
+                        } else {
+                            "—"
+                        }
+                        val fpsStr = if (engineState.videoFps > 0f) {
+                            String.format(Locale.US, " · %.0f fps", engineState.videoFps)
+                        } else {
+                            ""
+                        }
+                        TelemetryRow(
+                            label = "Flujo",
+                            value = listOfNotNull(
+                                engineState.videoCodecLabel.takeIf { it.isNotBlank() },
+                                "$resStr$fpsStr",
+                            ).joinToString(" · "),
+                        )
+                        TelemetryRow(
+                            label = "HDR / Color",
+                            value = "${engineState.videoHdrLabel} · ${engineState.videoColorSpaceLabel}",
+                        )
+                        if (engineState.displayHdrSummary.isNotBlank()) {
+                            TelemetryRow(
+                                label = "Panel",
+                                value = engineState.displayHdrSummary,
+                            )
+                        }
+                        if (engineState.audioChannelLayoutLabel.isNotBlank()) {
+                            TelemetryRow(
+                                label = "Audio",
+                                value = listOfNotNull(
+                                    engineState.audioChannelLayoutLabel,
+                                    engineState.audioSampleRateHz.takeIf { it > 0 }?.let { "${it / 1000} kHz" },
+                                ).joinToString(" · "),
+                            )
+                        }
+                    }
+                }
+
+                // SurfaceView HDR vs TextureView
+                EngineRowCard(title = "Superficie") {
+                    NetflixDarkChip(
+                        label = "SurfaceView HDR",
+                        selected = settings.preferHdrSurfaceView,
+                        accentColor = accentColor,
+                        onClick = { onSelectPreferHdrSurfaceView(true) },
+                        centerContent = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("surface_hdr_button"),
+                    )
+                    NetflixDarkChip(
+                        label = "TextureView",
+                        selected = !settings.preferHdrSurfaceView,
+                        accentColor = accentColor,
+                        onClick = { onSelectPreferHdrSurfaceView(false) },
+                        centerContent = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("surface_texture_button"),
+                    )
+                }
+
+                // Decoder Preference
+                EngineRowCard(title = "Decodificador") {
                     DecoderPreference.entries.forEach { pref ->
                         val shortLabel = when (pref) {
                             DecoderPreference.AUTO_HARDWARE_FIRST -> "Auto"
@@ -1058,11 +759,114 @@ fun AspectAndDecoderSheetContent(
                             selected = decoderPreference == pref,
                             accentColor = accentColor,
                             onClick = { onSelectDecoder(pref) },
-                            modifier = Modifier.testTag("decoder_pref_${pref.name.lowercase()}"),
+                            centerContent = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // Buffer Profile
+                EngineRowCard(title = "Búfer (${settings.bufferProfile.estimatedRamLabel})") {
+                    BufferProfile.entries.forEach { profile ->
+                        val shortLabel = when (profile) {
+                            BufferProfile.LOW_RAM -> "Bajo RAM"
+                            BufferProfile.BALANCED -> "Equilibrado"
+                            BufferProfile.CINEMA_4K -> "Cine 4K"
+                        }
+                        NetflixDarkChip(
+                            label = shortLabel,
+                            selected = settings.bufferProfile == profile,
+                            accentColor = accentColor,
+                            onClick = { onSelectBufferProfile(profile) },
+                            centerContent = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("buffer_${profile.name.lowercase()}"),
+                        )
+                    }
+                }
+
+                // Seek Precision
+                EngineRowCard(title = "Búsqueda") {
+                    SeekPrecisionMode.entries.forEach { mode ->
+                        val shortLabel = when (mode) {
+                            SeekPrecisionMode.FAST_KEYFRAME -> "Keyframe"
+                            SeekPrecisionMode.EXACT_FRAME -> "Exacta"
+                        }
+                        NetflixDarkChip(
+                            label = shortLabel,
+                            selected = settings.seekPrecisionMode == mode,
+                            accentColor = accentColor,
+                            onClick = { onSelectSeekPrecision(mode) },
+                            centerContent = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("seek_mode_${mode.name.lowercase()}"),
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryRow(
+    label: String,
+    value: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = InkSecondary,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = Color.White.copy(alpha = 0.92f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun EngineRowCard(
+    title: String,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = SheetCardBgSubtle,
+        border = BorderStroke(1.dp, SheetSubtleBorder),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = InkSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                content = content,
+            )
         }
     }
 }
@@ -1223,7 +1027,7 @@ private fun AspectVisualCard(
 }
 
 @Composable
-private fun CinemaTrackCard(
+internal fun CinemaTrackCard(
     label: String,
     selected: Boolean,
     accentColor: Color,
@@ -1293,7 +1097,7 @@ private fun CinemaTrackCard(
 }
 
 @Composable
-private fun SheetSegmentTab(
+internal fun SheetSegmentTab(
     label: String,
     selected: Boolean,
     accentColor: Color,
@@ -1315,13 +1119,13 @@ private fun SheetSegmentTab(
             border = if (selected) BorderStroke(1.dp, accentColor.copy(alpha = 0.8f)) else null,
         ) {
             Box(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     ),
                     color = if (selected) Color.White else InkSecondary,
@@ -1334,7 +1138,7 @@ private fun SheetSegmentTab(
 }
 
 @Composable
-private fun NetflixDarkChip(
+internal fun NetflixDarkChip(
     label: String,
     selected: Boolean,
     accentColor: Color,
@@ -1394,6 +1198,7 @@ private fun NetflixDarkChip(
                     ),
                     color = if (selected) Color.White else InkSecondary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

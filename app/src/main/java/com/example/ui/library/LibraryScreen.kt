@@ -239,6 +239,7 @@ fun LibraryScreen(
                                         arrayOf("video/*", "application/x-matroska"),
                                     )
                                 },
+                                onEnableDemoVideo = { viewModel.updateEnableDemoVideo(true) },
                             )
                         }
 
@@ -394,6 +395,10 @@ fun LibraryScreen(
                 onAutoIdentifyVideo = { target ->
                     viewModel.openMetadataEditor(target)
                     viewModel.lookupMetadataForEditor(allowAi = true)
+                },
+                onDisableDemo = {
+                    viewModel.updateEnableDemoVideo(false)
+                    viewModel.closeTitleDetail()
                 },
             )
         }

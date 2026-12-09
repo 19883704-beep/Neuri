@@ -486,6 +486,64 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `metadataEditorContent clears cover and applies manual HTTPS cover URL cleanly`() {
+    var savedDraft: com.example.core.model.VideoMetadataDraft? = null
+
+    val sampleMovie = com.example.core.model.VideoItem(
+      uri = "file:///dune.mkv",
+      folderUri = "content://movies",
+      folderName = "Movies",
+      title = "Dune",
+      fileName = "Dune.mkv",
+      containerFormat = "MKV",
+      durationMs = 7_200_000L,
+      sizeBytes = 1_500_000_000L,
+      width = 1920,
+      height = 1080,
+      thumbnailPath = null,
+      accentColorArgb = 0xFF0E293BL,
+      sidecarSubtitleUri = null,
+      sidecarSubtitleMime = null,
+      lastPositionMs = 0L,
+      lastPlayedAt = 0L,
+      dateAddedMs = 1_700_000_000_000L,
+      isPinnedDirectPick = false,
+      detectedCategory = MediaCategory.MOVIES,
+      posterRemoteUrl = "https://cdn.example.org/old_cover.jpg",
+    )
+
+    composeTestRule.setContent {
+      LumaCineTheme {
+        com.example.ui.library.MetadataEditorContent(
+          video = sampleMovie,
+          settings = UserPlayerSettings(),
+          hasSafWriteAccess = false,
+          lookupState = com.example.core.model.MetadataLookupState.Idle,
+          onDismiss = {},
+          onLookup = {},
+          onResetLookup = {},
+          onSave = { savedDraft = it },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("metadata_cover_clear_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("metadata_save_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(null, savedDraft?.posterRemoteUrl)
+
+    composeTestRule.onNodeWithTag("metadata_cover_url_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("metadata_cover_url_input").performScrollTo()
+    composeTestRule.onNodeWithTag("metadata_cover_url_input").performTextInput("https://cdn.example.org/custom_dune.jpg")
+    composeTestRule.onNodeWithTag("metadata_cover_url_apply_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("metadata_save_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("https://cdn.example.org/custom_dune.jpg", savedDraft?.posterRemoteUrl)
+  }
+
+  @Test
   fun `titleDetailOverlay renders netflix-style metadata switches seasons and plays chosen episode`() {
     var playedUri = ""
     val s1Ep1 = com.example.core.model.VideoItem(

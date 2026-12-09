@@ -21,6 +21,7 @@ import com.example.core.model.AppBackdropMode
 import com.example.core.model.AppFontPreset
 import com.example.core.model.AppFontWeightPreset
 import com.example.core.model.AppThemePolarity
+import com.example.core.model.AudioChannelMixMode
 import com.example.core.model.BottomBarStyle
 import com.example.core.model.BufferProfile
 import com.example.core.model.CardDensityMode
@@ -37,6 +38,7 @@ import com.example.core.model.LoadingAnimationStyle
 import com.example.core.model.MetadataLanguagePreference
 import com.example.core.model.MetadataNetworkProfile
 import com.example.core.model.MotionProfile
+import com.example.core.model.OfflineSubtitleLanguage
 import com.example.core.model.PageTransitionType
 import com.example.core.model.PlayerOrientationMode
 import com.example.core.model.RefreshRatePolicy
@@ -47,6 +49,12 @@ import com.example.core.model.ResumePolicy
 import com.example.core.model.SeekPrecisionMode
 import com.example.core.model.SettingsPolicyResolver
 import com.example.core.model.SortOption
+import com.example.core.model.SubtitleBackgroundMode
+import com.example.core.model.SubtitleColorPreset
+import com.example.core.model.SubtitleEdgeStyle
+import com.example.core.model.SubtitleFontStyle
+import com.example.core.model.SubtitleStylePreset
+import com.example.core.model.SubtitleVerticalPosition
 import com.example.core.model.TactileFeedbackMode
 import com.example.core.model.ThumbnailQualityMode
 import com.example.core.model.TransitionStyle
@@ -175,8 +183,23 @@ class PreferencesDataStore(private val context: Context) {
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val SUB_SCALE = floatPreferencesKey("subtitle_text_scale")
         val SUB_BACKDROP = floatPreferencesKey("subtitle_backdrop_opacity")
+        val SUB_STYLE_PRESET = stringPreferencesKey("subtitle_style_preset")
+        val SUB_COLOR_PRESET = stringPreferencesKey("subtitle_color_preset")
+        val SUB_FONT_STYLE = stringPreferencesKey("subtitle_font_style")
+        val SUB_BACKGROUND_MODE = stringPreferencesKey("subtitle_background_mode")
+        val SUB_EDGE_STYLE = stringPreferencesKey("subtitle_edge_style")
+        val SUB_VERTICAL_POSITION = stringPreferencesKey("subtitle_vertical_position")
+        val SUB_BOTTOM_MARGIN_DP = intPreferencesKey("subtitle_bottom_margin_dp")
+        val SUB_DUAL_LINE_MODE = booleanPreferencesKey("subtitle_dual_line_mode")
+        val AUDIO_CHANNEL_MIX_MODE = stringPreferencesKey("audio_channel_mix_mode")
+        val AUDIO_DIALOGUE_BOOST = booleanPreferencesKey("audio_dialogue_boost")
+        val AUDIO_NIGHT_MODE_DRC = booleanPreferencesKey("audio_night_mode_drc")
+        val PREFER_HDR_SURFACE_VIEW = booleanPreferencesKey("prefer_hdr_surface_view")
+        val OFFLINE_SUB_SOURCE_LANG = stringPreferencesKey("offline_sub_source_lang")
+        val OFFLINE_SUB_TARGET_LANG = stringPreferencesKey("offline_sub_target_lang")
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
 
+        val ENABLE_DEMO_VIDEO = booleanPreferencesKey("enable_demo_video")
         val DEFAULT_CATALOG_SORT = stringPreferencesKey("default_catalog_sort")
         val SCAN_MEDIASTORE_VIDEOS = booleanPreferencesKey("scan_mediastore_videos")
         val MIN_VIDEO_DURATION_SEC = intPreferencesKey("min_video_duration_seconds")
@@ -334,10 +357,34 @@ class PreferencesDataStore(private val context: Context) {
                 rememberSpeedPerVideo = prefs[Keys.REMEMBER_SPEED_PER_VIDEO] ?: true,
                 autoEnterPipOnLeave = prefs[Keys.AUTO_ENTER_PIP_ON_LEAVE] ?: true,
                 defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
-                subtitleTextScale = prefs[Keys.SUB_SCALE] ?: 1.0f,
-                subtitleBackdropOpacity = prefs[Keys.SUB_BACKDROP] ?: 0.58f,
+                subtitleTextScale = (prefs[Keys.SUB_SCALE] ?: 1.0f).coerceIn(0.75f, 1.55f),
+                subtitleBackdropOpacity = (prefs[Keys.SUB_BACKDROP] ?: 0.58f).coerceIn(0f, 0.90f),
+                subtitleStylePreset = enumOrDefault(prefs[Keys.SUB_STYLE_PRESET], SubtitleStylePreset.CINEMA_CLASSIC),
+                subtitleColorPreset = enumOrDefault(prefs[Keys.SUB_COLOR_PRESET], SubtitleColorPreset.PURE_WHITE),
+                subtitleFontStyle = enumOrDefault(prefs[Keys.SUB_FONT_STYLE], SubtitleFontStyle.MODERN_SANS),
+                subtitleBackgroundMode = enumOrDefault(prefs[Keys.SUB_BACKGROUND_MODE], SubtitleBackgroundMode.DARK_BOX),
+                subtitleEdgeStyle = enumOrDefault(prefs[Keys.SUB_EDGE_STYLE], SubtitleEdgeStyle.SHADOW_SOFT),
+                subtitleVerticalPosition = enumOrDefault(prefs[Keys.SUB_VERTICAL_POSITION], SubtitleVerticalPosition.BOTTOM),
+                subtitleBottomMarginDp = (prefs[Keys.SUB_BOTTOM_MARGIN_DP] ?: 24).coerceIn(8, 72),
+                subtitleDualLineMode = prefs[Keys.SUB_DUAL_LINE_MODE] ?: false,
+                audioChannelMixMode = enumOrDefault(
+                    prefs[Keys.AUDIO_CHANNEL_MIX_MODE],
+                    AudioChannelMixMode.ORIGINAL,
+                ),
+                audioDialogueBoost = prefs[Keys.AUDIO_DIALOGUE_BOOST] ?: false,
+                audioNightModeDrc = prefs[Keys.AUDIO_NIGHT_MODE_DRC] ?: false,
+                preferHdrSurfaceView = prefs[Keys.PREFER_HDR_SURFACE_VIEW] ?: true,
+                offlineSubtitleSourceLang = enumOrDefault(
+                    prefs[Keys.OFFLINE_SUB_SOURCE_LANG],
+                    OfflineSubtitleLanguage.JAPANESE,
+                ),
+                offlineSubtitleTargetLang = enumOrDefault(
+                    prefs[Keys.OFFLINE_SUB_TARGET_LANG],
+                    OfflineSubtitleLanguage.SPANISH,
+                ).let { if (it.supportsTarget) it else OfflineSubtitleLanguage.SPANISH },
                 dailyGoalMinutes = prefs[Keys.DAILY_GOAL_MINUTES] ?: 60,
 
+                enableDemoVideo = prefs[Keys.ENABLE_DEMO_VIDEO] ?: true,
                 defaultCatalogSort = enumOrDefault(prefs[Keys.DEFAULT_CATALOG_SORT], SortOption.RECENT),
                 scanMediaStoreVideos = prefs[Keys.SCAN_MEDIASTORE_VIDEOS] ?: true,
                 minVideoDurationSeconds = prefs[Keys.MIN_VIDEO_DURATION_SEC] ?: 0,
@@ -978,11 +1025,108 @@ class PreferencesDataStore(private val context: Context) {
     }
 
     suspend fun updateSubtitleScale(scale: Float) {
-        context.lumaPrefsDataStore.edit { it[Keys.SUB_SCALE] = scale.coerceIn(0.75f, 1.6f) }
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_SCALE] = scale.coerceIn(0.75f, 1.55f)
+            it[Keys.SUB_STYLE_PRESET] = SubtitleStylePreset.CUSTOM.name
+        }
     }
 
     suspend fun updateSubtitleBackdropOpacity(opacity: Float) {
-        context.lumaPrefsDataStore.edit { it[Keys.SUB_BACKDROP] = opacity.coerceIn(0f, 0.9f) }
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_BACKDROP] = opacity.coerceIn(0f, 0.9f)
+            it[Keys.SUB_STYLE_PRESET] = SubtitleStylePreset.CUSTOM.name
+        }
+    }
+
+    suspend fun applySubtitleStylePreset(preset: SubtitleStylePreset) {
+        context.lumaPrefsDataStore.edit { prefs ->
+            prefs[Keys.SUB_STYLE_PRESET] = preset.name
+            if (preset != SubtitleStylePreset.CUSTOM) {
+                prefs[Keys.SUB_COLOR_PRESET] = preset.color.name
+                prefs[Keys.SUB_FONT_STYLE] = preset.font.name
+                prefs[Keys.SUB_BACKGROUND_MODE] = preset.backgroundMode.name
+                prefs[Keys.SUB_EDGE_STYLE] = preset.edgeStyle.name
+                prefs[Keys.SUB_BACKDROP] = preset.backdropOpacity
+                prefs[Keys.SUB_SCALE] = preset.textScale
+                prefs[Keys.SUB_DUAL_LINE_MODE] = preset.dualLineRecommended
+            }
+        }
+    }
+
+    suspend fun updateSubtitleColorPreset(color: SubtitleColorPreset) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_COLOR_PRESET] = color.name
+            it[Keys.SUB_STYLE_PRESET] = SubtitleStylePreset.CUSTOM.name
+        }
+    }
+
+    suspend fun updateSubtitleFontStyle(font: SubtitleFontStyle) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_FONT_STYLE] = font.name
+            it[Keys.SUB_STYLE_PRESET] = SubtitleStylePreset.CUSTOM.name
+        }
+    }
+
+    suspend fun updateSubtitleBackgroundMode(mode: SubtitleBackgroundMode) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_BACKGROUND_MODE] = mode.name
+            if (mode == SubtitleBackgroundMode.NONE) {
+                it[Keys.SUB_BACKDROP] = 0f
+            } else if ((it[Keys.SUB_BACKDROP] ?: 0f) < 0.25f) {
+                it[Keys.SUB_BACKDROP] = 0.56f
+            }
+            it[Keys.SUB_STYLE_PRESET] = SubtitleStylePreset.CUSTOM.name
+        }
+    }
+
+    suspend fun updateSubtitleEdgeStyle(edge: SubtitleEdgeStyle) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_EDGE_STYLE] = edge.name
+            it[Keys.SUB_STYLE_PRESET] = SubtitleStylePreset.CUSTOM.name
+        }
+    }
+
+    suspend fun updateSubtitleVerticalPosition(position: SubtitleVerticalPosition) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_VERTICAL_POSITION] = position.name
+        }
+    }
+
+    suspend fun updateSubtitleBottomMarginDp(marginDp: Int) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_BOTTOM_MARGIN_DP] = marginDp.coerceIn(8, 72)
+        }
+    }
+
+    suspend fun updateSubtitleDualLineMode(enabled: Boolean) {
+        context.lumaPrefsDataStore.edit {
+            it[Keys.SUB_DUAL_LINE_MODE] = enabled
+        }
+    }
+
+    suspend fun updateAudioChannelMixMode(mode: AudioChannelMixMode) {
+        context.lumaPrefsDataStore.edit { it[Keys.AUDIO_CHANNEL_MIX_MODE] = mode.name }
+    }
+
+    suspend fun updateAudioDialogueBoost(enabled: Boolean) {
+        context.lumaPrefsDataStore.edit { it[Keys.AUDIO_DIALOGUE_BOOST] = enabled }
+    }
+
+    suspend fun updateAudioNightModeDrc(enabled: Boolean) {
+        context.lumaPrefsDataStore.edit { it[Keys.AUDIO_NIGHT_MODE_DRC] = enabled }
+    }
+
+    suspend fun updatePreferHdrSurfaceView(prefer: Boolean) {
+        context.lumaPrefsDataStore.edit { it[Keys.PREFER_HDR_SURFACE_VIEW] = prefer }
+    }
+
+    suspend fun updateOfflineSubtitleSourceLang(lang: OfflineSubtitleLanguage) {
+        context.lumaPrefsDataStore.edit { it[Keys.OFFLINE_SUB_SOURCE_LANG] = lang.name }
+    }
+
+    suspend fun updateOfflineSubtitleTargetLang(lang: OfflineSubtitleLanguage) {
+        val safe = if (lang.supportsTarget) lang else OfflineSubtitleLanguage.SPANISH
+        context.lumaPrefsDataStore.edit { it[Keys.OFFLINE_SUB_TARGET_LANG] = safe.name }
     }
 
     suspend fun updateDailyGoalMinutes(minutes: Int) {
@@ -990,6 +1134,10 @@ class PreferencesDataStore(private val context: Context) {
     }
 
     // --- Library & AI ---
+    suspend fun updateEnableDemoVideo(enabled: Boolean) {
+        context.lumaPrefsDataStore.edit { it[Keys.ENABLE_DEMO_VIDEO] = enabled }
+    }
+
     suspend fun updateDefaultCatalogSort(sort: SortOption) {
         context.lumaPrefsDataStore.edit { it[Keys.DEFAULT_CATALOG_SORT] = sort.name }
     }

@@ -47,11 +47,13 @@ class SubtitleSandbox(
                 "srt" -> MimeTypes.APPLICATION_SUBRIP
                 "vtt" -> MimeTypes.TEXT_VTT
                 "ass", "ssa" -> MimeTypes.TEXT_SSA
+                "ttml", "dfxp" -> MimeTypes.APPLICATION_TTML
                 else -> {
                     val resolverMime = context.contentResolver.getType(uri)
                     when {
                         resolverMime?.contains("vtt") == true -> MimeTypes.TEXT_VTT
                         resolverMime?.contains("ssa") == true || resolverMime?.contains("ass") == true -> MimeTypes.TEXT_SSA
+                        resolverMime?.contains("ttml") == true -> MimeTypes.APPLICATION_TTML
                         else -> MimeTypes.APPLICATION_SUBRIP
                     }
                 }

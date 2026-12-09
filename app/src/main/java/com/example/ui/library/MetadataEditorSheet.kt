@@ -234,7 +234,9 @@ fun MetadataEditorContent(
             effectivePosterUrl.isNullOrBlank() &&
             !userClearedCover
         ) {
-            posterRemoteUrl = coverLookupState.candidates.first().url
+            val firstUrl = coverLookupState.candidates.first().url
+            posterRemoteUrl = firstUrl
+            urlDraft = firstUrl.takeIf { it.startsWith("https://") }.orEmpty()
             dirtyManual = true
         }
     }
@@ -408,6 +410,8 @@ fun MetadataEditorContent(
                                 hapticEngine?.perform(LumaHapticEvent.CARD_SELECT, visualConfig)
                                 userClearedCover = true
                                 posterRemoteUrl = null
+                                urlDraft = ""
+                                urlError = null
                                 onClearExternalPoster()
                                 dirtyManual = true
                             },

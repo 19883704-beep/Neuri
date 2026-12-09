@@ -68,6 +68,7 @@ import com.example.core.util.FormatUtils
 import com.example.data.local.PreferencesDataStore
 import com.example.data.repository.MediaLibraryRepository
 import com.example.sandbox.metadata.ProviderHealthSnapshot
+import com.example.sandbox.storage.FolderScannerSandbox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -200,7 +201,12 @@ class LibraryViewModel(
         val effective = resolved.effective
         val minDurationMs = effective.minVideoDurationSeconds.toLong() * 1000L
         val filteredVideos = if (minDurationMs > 0L) {
-            videos.filter { it.durationMs == 0L || it.durationMs >= minDurationMs || it.isPinnedDirectPick }
+            videos.filter {
+                it.durationMs == 0L ||
+                    it.durationMs >= minDurationMs ||
+                    it.isPinnedDirectPick ||
+                    it.folderUri == FolderScannerSandbox.DEMO_FOLDER_URI
+            }
         } else {
             videos
         }
@@ -268,7 +274,7 @@ class LibraryViewModel(
     init {
         viewModelScope.launch {
             val initialSettings = preferences.settings.first()
-            repository.purgeBundledDemoIfPresent()
+            repository.syncBundledDemoState(initialSettings.enableDemoVideo, initialSettings)
             if (initialSettings.autoScanOnLaunch) {
                 rescanAll()
             } else {
@@ -912,6 +918,18 @@ class LibraryViewModel(
     }
 
     // --- Library & Scanning ---
+    fun updateEnableDemoVideo(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.updateEnableDemoVideo(enabled)
+            val currentSettings = preferences.settings.first()
+            repository.syncBundledDemoState(enabled, currentSettings)
+            postStatusBanner(
+                if (enabled) "Video demo (30s • 2K) activado"
+                else "Video demo desactivado",
+            )
+        }
+    }
+
     fun updateDefaultCatalogSort(sort: SortOption) {
         viewModelScope.launch { preferences.updateDefaultCatalogSort(sort) }
     }

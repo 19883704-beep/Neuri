@@ -83,6 +83,7 @@ fun LumaCineNavHost(
                 factory = PlayerViewModel.Factory(
                     repository = container.libraryRepository,
                     playerSandbox = container.playerSandbox,
+                    offlineLiveSubtitleSandbox = container.offlineLiveSubtitleSandbox,
                     preferences = container.preferences,
                     supervisor = container.supervisor,
                 ),

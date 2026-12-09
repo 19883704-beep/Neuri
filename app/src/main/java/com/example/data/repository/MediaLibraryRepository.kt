@@ -4,6 +4,7 @@ import android.net.Uri
 import com.example.core.model.AiMetadataMode
 import com.example.core.model.DailyWatchStat
 import com.example.core.model.EditorLookupContext
+import com.example.core.model.EpisodeCarouselState
 import com.example.core.model.LinkedFolder
 import com.example.core.model.LiveWatchSession
 import com.example.core.model.MediaCategory
@@ -275,6 +276,24 @@ class MediaLibraryRepository(
         }
     }
 
+    suspend fun getSeriesEpisodesFor(videoUri: String): EpisodeCarouselState {
+        val allItems = runCatching { videos.first() }.getOrNull().orEmpty()
+        if (allItems.isEmpty()) return EpisodeCarouselState(currentVideoUri = videoUri)
+        val catalog = CatalogGrouper.buildCatalogTitles(allItems)
+        val group = catalog.firstOrNull { title -> title.episodes.any { it.uri == videoUri } }
+            ?: return EpisodeCarouselState(currentVideoUri = videoUri)
+        val episodes = group.episodes
+        val seasons = episodes.mapNotNull { it.seasonNumber }.distinct().sorted()
+        val currentEpisode = episodes.firstOrNull { it.uri == videoUri }
+        return EpisodeCarouselState(
+            seriesTitle = group.displayTitle,
+            episodes = episodes,
+            seasons = seasons,
+            selectedSeason = currentEpisode?.seasonNumber,
+            currentVideoUri = videoUri,
+        )
+    }
+
     suspend fun regenerateAllThumbnails(settings: UserPlayerSettings = UserPlayerSettings()) {
         clearThumbnailCache()
         val snapshot = supervisor.runIsolated(SandboxId.DATABASE) {
@@ -292,9 +311,47 @@ class MediaLibraryRepository(
         }
     }
 
+    suspend fun syncBundledDemoState(
+        enabled: Boolean,
+        settings: UserPlayerSettings = UserPlayerSettings(),
+    ) {
+        if (!enabled) {
+            purgeBundledDemoIfPresent()
+            return
+        }
+        val effective = SettingsPolicyResolver.resolve(settings).effective
+        val demoEntry = folderScanner.createBundledDemoVideoEntity()
+        val existing = supervisor.runIsolated(SandboxId.DATABASE) {
+            dao.getVideoByUri(demoEntry.uri)
+        }.getOrNull()
+        val entryToEnrich = if (existing == null) {
+            supervisor.runIsolated(SandboxId.DATABASE) {
+                dao.deleteBundledDemoVideos()
+                dao.upsertVideos(listOf(demoEntry))
+            }
+            demoEntry
+        } else {
+            if (existing.sidecarSubtitleUri != demoEntry.sidecarSubtitleUri ||
+                existing.sidecarSubtitleMime != demoEntry.sidecarSubtitleMime
+            ) {
+                supervisor.runIsolated(SandboxId.DATABASE) {
+                    dao.updateSidecarSubtitle(
+                        videoUri = existing.uri,
+                        subUri = demoEntry.sidecarSubtitleUri,
+                        subMime = demoEntry.sidecarSubtitleMime,
+                    )
+                }
+            }
+            existing
+        }
+        if (entryToEnrich.thumbnailPath == null) {
+            enrichVideosAsync(listOf(entryToEnrich), effective)
+        }
+    }
+
     suspend fun syncAllSources(settings: UserPlayerSettings = UserPlayerSettings()) {
         val effective = SettingsPolicyResolver.resolve(settings).effective
-        purgeBundledDemoIfPresent()
+        syncBundledDemoState(effective.enableDemoVideo, effective)
 
         val existingFolders = supervisor.runIsolated(SandboxId.DATABASE) {
             dao.getLinkedFoldersSnapshot()
@@ -415,7 +472,7 @@ class MediaLibraryRepository(
                 episodeNumber = prev.episodeNumber,
                 releaseYear = prev.releaseYear,
                 genres = prev.genres,
-                posterRemoteUrl = prev.posterRemoteUrl ?: base.posterRemoteUrl,
+                posterRemoteUrl = if (prev.isMetadataLocked) prev.posterRemoteUrl else (prev.posterRemoteUrl ?: base.posterRemoteUrl),
                 metadataSource = prev.metadataSource,
                 identificationConfidence = prev.identificationConfidence,
                 isMetadataLocked = prev.isMetadataLocked,
@@ -573,7 +630,9 @@ class MediaLibraryRepository(
                     ?.filter { it != effectiveUpdatedUri }
                     .orEmpty()
                 if (siblingUris.isNotEmpty()) {
-                    dao.updatePosterForUris(siblingUris, cleanPoster)
+                    siblingUris.chunked(400).forEach { chunk ->
+                        dao.updatePosterForUris(chunk, cleanPoster)
+                    }
                 }
             }
         }
@@ -612,7 +671,8 @@ class MediaLibraryRepository(
         val pending = snapshot.filter { entity ->
             val editedProtected = settings.protectEditedMetadata &&
                 (entity.isMetadataLocked || entity.metadataSource == MetadataSource.MANUAL.name)
-            !editedProtected &&
+            entity.folderUri != FolderScannerSandbox.DEMO_FOLDER_URI &&
+                !editedProtected &&
                 (entity.metadataSource.isNullOrBlank() || entity.metadataSource == MetadataSource.LOCAL.name)
         }
         if (pending.isEmpty()) return 0 to 0

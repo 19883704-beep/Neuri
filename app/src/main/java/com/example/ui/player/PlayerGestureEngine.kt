@@ -113,8 +113,8 @@ internal fun UnifiedPlayerGestureLayer(
     isLocked: Boolean,
     boxWidthPx: Float,
     boxHeightPx: Float,
-    durationMs: Long,
-    currentPositionMs: Long,
+    durationProvider: () -> Long,
+    positionProvider: () -> Long,
     isPlayingNow: Boolean,
     tunnelingEnabled: Boolean,
     settings: UserPlayerSettings,
@@ -146,8 +146,8 @@ internal fun UnifiedPlayerGestureLayer(
     val latestVisualConfig by rememberUpdatedState(visualConfig)
     val latestBoxWidth by rememberUpdatedState(boxWidthPx)
     val latestBoxHeight by rememberUpdatedState(boxHeightPx)
-    val latestDurationMs by rememberUpdatedState(durationMs)
-    val latestPositionMs by rememberUpdatedState(currentPositionMs)
+    val latestDurationProvider by rememberUpdatedState(durationProvider)
+    val latestPositionProvider by rememberUpdatedState(positionProvider)
     val latestIsPlaying by rememberUpdatedState(isPlayingNow)
     val latestTunneling by rememberUpdatedState(tunnelingEnabled)
     val latestBrightness by rememberUpdatedState(currentBrightness)
@@ -227,7 +227,7 @@ internal fun UnifiedPlayerGestureLayer(
                     val startPos = firstDown.position
                     val startBrightness = latestBrightness
                     val startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    val startPosMs = latestPositionMs
+                    val startPosMs = latestPositionProvider()
                     var phase = PointerPhase.PENDING
                     var dragSeekTargetMs = startPosMs
                     var notifiedTunnelingThisGesture = false
@@ -313,8 +313,8 @@ internal fun UnifiedPlayerGestureLayer(
                                         }
                                         lastSeekChainZone = zone
                                         lastSeekChainTimeMs = now
-                                        val dur = latestDurationMs.coerceAtLeast(0L)
-                                        val previewTarget = (latestPositionMs + signedDelta).coerceIn(0L, dur)
+                                        val dur = latestDurationProvider().coerceAtLeast(0L)
+                                        val previewTarget = (latestPositionProvider() + signedDelta).coerceIn(0L, dur)
                                         latestOnDoubleTapSeek(signedDelta)
                                         fireHaptic(LumaHapticEvent.CARD_SELECT, heavy = false)
                                         latestOnHudStateChange(
@@ -448,7 +448,7 @@ internal fun UnifiedPlayerGestureLayer(
                                     if (pressed.size >= 2 && latestSettings.enablePinchToZoom) {
                                         phase = PointerPhase.PINCH_ZOOM
                                     } else {
-                                        val dur = latestDurationMs
+                                        val dur = latestDurationProvider()
                                         if (dur > 0L) {
                                             val pos = pressed.first().position
                                             val sens = latestSettings.seekGestureSensitivity.coerceIn(0.5f, 2.0f)

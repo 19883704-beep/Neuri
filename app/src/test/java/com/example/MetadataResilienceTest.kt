@@ -334,5 +334,32 @@ class MetadataResilienceTest {
         assertEquals(1, grouped.size)
         assertEquals("https://cdn.example.org/dandadan_official.jpg", grouped.first().coverPosterRemoteUrl)
     }
+
+    @Test
+    fun `nfo codec preserves HTTPS thumb while ignoring local file poster uris`() {
+        val remoteDraft = VideoMetadataDraft(
+            videoUri = "content://dune",
+            title = "Dune: Part Two",
+            category = MediaCategory.MOVIES,
+            releaseYear = 2024,
+            posterRemoteUrl = "https://cdn.example.org/dune_poster.jpg",
+            source = MetadataSource.MANUAL,
+            confidence = 1.0f,
+        )
+        val remoteXml = com.example.sandbox.storage.NfoMetadataCodec.serialize(remoteDraft)
+        assertTrue(remoteXml.contains("<thumb>https://cdn.example.org/dune_poster.jpg</thumb>"))
+        val parsedRemote = com.example.sandbox.storage.NfoMetadataCodec.parse(remoteXml)
+        assertNotNull(parsedRemote)
+        assertEquals("https://cdn.example.org/dune_poster.jpg", parsedRemote?.posterRemoteUrl)
+
+        val localPickedDraft = remoteDraft.copy(
+            posterRemoteUrl = "file:///data/user/0/com.example/files/posters/picked.jpg",
+        )
+        val localXml = com.example.sandbox.storage.NfoMetadataCodec.serialize(localPickedDraft)
+        assertFalse(localXml.contains("<thumb>"))
+        val parsedLocal = com.example.sandbox.storage.NfoMetadataCodec.parse(localXml)
+        assertNotNull(parsedLocal)
+        assertNull(parsedLocal?.posterRemoteUrl)
+    }
 }
 

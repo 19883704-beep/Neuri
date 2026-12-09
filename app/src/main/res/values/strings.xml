@@ -30,6 +30,8 @@
     <string name="error_player_playback">No se pudo reproducir con hardware. Puedes intentar por software.</string>
     <string name="retry_software_decode">Reintentar por software</string>
     <string name="player_audio_subtitles">Audio y subtítulos</string>
+    <string name="player_chapters">Capítulos</string>
+    <string name="cd_chapters">Lista de capítulos</string>
     <string name="player_lock">Bloquear</string>
     <string name="player_unlock_hint">Pantalla bloqueada • Toca para desbloquear</string>
     <string name="player_unlock_hold_hint">Bloqueada • Mantén pulsado para desbloquear</string>

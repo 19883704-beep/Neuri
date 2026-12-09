@@ -14,6 +14,7 @@ import com.example.sandbox.metadata.OpenCatalogClient
 import com.example.sandbox.player.PlayerSandbox
 import com.example.sandbox.storage.FolderScannerSandbox
 import com.example.sandbox.storage.SafFileManagerSandbox
+import com.example.sandbox.subtitles.OfflineLiveSubtitleSandbox
 import com.example.sandbox.subtitles.SubtitleSandbox
 import com.example.sandbox.thumbnail.ThumbnailSandbox
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,11 @@ class AppContainer(context: Context) {
         isPlaybackActive = { playerSandbox.state.value.isPlaying },
     )
     val subtitleSandbox: SubtitleSandbox = SubtitleSandbox(appContext, supervisor)
+    val offlineLiveSubtitleSandbox: OfflineLiveSubtitleSandbox = OfflineLiveSubtitleSandbox(
+        context = appContext,
+        supervisor = supervisor,
+        pcmRingBuffer = playerSandbox.getAudioTapBuffer(),
+    )
     val openCatalogClient: OpenCatalogClient = OpenCatalogClient()
     val geminiRestClient: GeminiRestClient = GeminiRestClient(supervisor)
     val safFileManager: SafFileManagerSandbox = SafFileManagerSandbox(appContext, supervisor)
