@@ -41,6 +41,9 @@ import com.example.sandbox.storage.SafFileManagerSandbox
 import com.example.sandbox.subtitles.ExternalSubtitleSpec
 import com.example.sandbox.subtitles.SubtitleSandbox
 import com.example.sandbox.thumbnail.ThumbnailSandbox
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,9 +52,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
 data class SaveMetadataResult(
@@ -716,7 +723,10 @@ class MediaLibraryRepository(
         return identified to skipped
     }
 
-    suspend fun linkFolder(treeUri: Uri): SandboxResult<Int> {
+    suspend fun linkFolder(
+        treeUri: Uri,
+        settings: UserPlayerSettings = UserPlayerSettings(),
+    ): SandboxResult<Int> {
         return when (val scanResult = folderScanner.linkAndScanFolder(treeUri)) {
             is SandboxResult.Success -> {
                 val payload = scanResult.data
@@ -759,7 +769,7 @@ class MediaLibraryRepository(
                 } else {
                     payload.videos
                 }
-                enrichVideosAsync(finalList)
+                enrichVideosAsync(finalList, settings)
                 SandboxResult.Success(finalList.size)
             }
 
@@ -774,7 +784,10 @@ class MediaLibraryRepository(
         }
     }
 
-    suspend fun importDirectVideos(uris: List<Uri>): SandboxResult<List<VideoItem>> {
+    suspend fun importDirectVideos(
+        uris: List<Uri>,
+        settings: UserPlayerSettings = UserPlayerSettings(),
+    ): SandboxResult<List<VideoItem>> {
         return when (val res = folderScanner.importPickedVideos(uris)) {
             is SandboxResult.Success -> {
                 val list = res.data
@@ -782,7 +795,7 @@ class MediaLibraryRepository(
                     supervisor.runIsolated(SandboxId.DATABASE) {
                         dao.upsertVideos(list)
                     }
-                    enrichVideosAsync(list)
+                    enrichVideosAsync(list, settings)
                 }
                 SandboxResult.Success(list.map { it.toDomainStub() })
             }
@@ -901,6 +914,27 @@ class MediaLibraryRepository(
         }
     }
 
+    private val inFlightClipExtractions = ConcurrentHashMap.newKeySet<String>()
+
+    suspend fun ensureEpisodeClips(
+        episodes: List<VideoItem>,
+        settings: UserPlayerSettings = UserPlayerSettings(),
+    ) {
+        if (episodes.isEmpty()) return
+        val pendingUris = episodes.filter { ep ->
+            val path = ep.thumbnailPath
+            path.isNullOrBlank() || !File(path).let { it.exists() && it.length() > 0L } || ep.durationMs <= 0L
+        }.map { it.uri }
+        if (pendingUris.isEmpty()) return
+
+        val entities = supervisor.runIsolated(SandboxId.DATABASE) {
+            pendingUris.mapNotNull { dao.getVideoByUri(it) }
+        }.getOrNull().orEmpty()
+        if (entities.isNotEmpty()) {
+            enrichVideosAsync(entities, settings)
+        }
+    }
+
     private fun enrichVideosAsync(
         videos: List<VideoEntryEntity>,
         settings: UserPlayerSettings = UserPlayerSettings(),
@@ -911,25 +945,38 @@ class MediaLibraryRepository(
             compareByDescending<VideoEntryEntity> { it.isPinnedDirectPick }
                 .thenByDescending { it.dateAddedMs },
         )
+        val permits = effective.resourcePowerMode.maxThumbnailPermits.coerceIn(1, 4)
         supervisor.isolatedScope.launch(supervisor.boundedMediaDispatcher) {
-            for (video in prioritized) {
-                val meta = thumbnailSandbox.extractMetadataAndThumbnail(
-                    uriString = video.uri,
-                    qualityMode = effective.thumbnailQualityMode,
-                    powerMode = effective.resourcePowerMode,
-                    maxCacheMb = effective.maxThumbnailCacheMb,
-                    pauseDuringPlayback = effective.pauseThumbnailsDuringPlayback,
-                ).getOrNull() ?: continue
-                supervisor.runIsolated(SandboxId.DATABASE) {
-                    dao.updateVideoMetadata(
-                        uri = video.uri,
-                        durationMs = meta.durationMs,
-                        width = meta.width,
-                        height = meta.height,
-                        thumbnailPath = meta.thumbnailPath,
-                        accentColorArgb = meta.accentColorArgb,
-                    )
-                }
+            val gate = Semaphore(permits)
+            coroutineScope {
+                prioritized.map { video ->
+                    async {
+                        if (!inFlightClipExtractions.add(video.uri)) return@async
+                        try {
+                            gate.withPermit {
+                                val meta = thumbnailSandbox.extractMetadataAndThumbnail(
+                                    uriString = video.uri,
+                                    qualityMode = effective.thumbnailQualityMode,
+                                    powerMode = effective.resourcePowerMode,
+                                    maxCacheMb = effective.maxThumbnailCacheMb,
+                                    pauseDuringPlayback = effective.pauseThumbnailsDuringPlayback,
+                                ).getOrNull() ?: return@withPermit
+                                supervisor.runIsolated(SandboxId.DATABASE) {
+                                    dao.updateVideoMetadata(
+                                        uri = video.uri,
+                                        durationMs = meta.durationMs,
+                                        width = meta.width,
+                                        height = meta.height,
+                                        thumbnailPath = meta.thumbnailPath,
+                                        accentColorArgb = meta.accentColorArgb,
+                                    )
+                                }
+                            }
+                        } finally {
+                            inFlightClipExtractions.remove(video.uri)
+                        }
+                    }
+                }.awaitAll()
             }
         }
     }

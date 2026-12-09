@@ -55,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -105,6 +107,7 @@ fun TitleDetailOverlay(
     onEditVideo: (VideoItem) -> Unit,
     onAutoIdentifyVideo: (VideoItem) -> Unit,
     onDisableDemo: (() -> Unit)? = null,
+    onEnsureEpisodeClips: (List<VideoItem>) -> Unit = {},
 ) {
     val visualConfig = LocalLumaVisualConfig.current
     val hapticEngine = LocalLumaHapticEngine.current
@@ -133,6 +136,12 @@ fun TitleDetailOverlay(
             title.episodes
         } else {
             title.episodes.filter { (it.seasonNumber ?: 1) == selectedSeason }
+        }
+    }
+
+    LaunchedEffect(title.groupKey, visibleEpisodes) {
+        if (title.isEpisodic && visibleEpisodes.isNotEmpty()) {
+            onEnsureEpisodeClips(visibleEpisodes)
         }
     }
 
@@ -185,7 +194,8 @@ fun TitleDetailOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp),
+                        .height(320.dp)
+                        .clipToBounds(),
                 ) {
                     PosterArtwork(
                         thumbnailPath = title.coverThumbnailPath,
@@ -325,6 +335,7 @@ fun TitleDetailOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(surfaceBg)
                         .padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -507,6 +518,7 @@ fun TitleDetailOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(surfaceBg)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -607,6 +619,7 @@ fun TitleDetailOverlay(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .background(surfaceBg)
                             .padding(horizontal = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -697,6 +710,21 @@ fun TitleDetailOverlay(
                 .widthIn(max = 760.dp)
                 .align(Alignment.TopCenter),
         ) {
+            if (isScrolled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(statusBarTop + 54.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to surfaceBg.copy(alpha = 0.92f),
+                                0.62f to surfaceBg.copy(alpha = 0.56f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
             FloatingCircularBackButton(
                 visible = isScrolled,
                 onClick = closeWithHaptics,
@@ -730,6 +758,7 @@ private fun NetflixEpisodeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(visualConfig.canvasColor)
             .lumaStaggeredEntrance(index)
             .lumaPrismaticTapRipple(cornerRadius = 12.dp)
             .clickable {
@@ -750,9 +779,8 @@ private fun NetflixEpisodeRow(
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(10.dp)),
             ) {
-                PosterArtwork(
+                EpisodeClipArtwork(
                     thumbnailPath = episode.thumbnailPath,
-                    posterRemoteUrl = episode.posterRemoteUrl,
                     accentColorArgb = episode.accentColorArgb,
                     contentDescription = cleanEpTitle,
                     modifier = Modifier.fillMaxSize(),
@@ -820,8 +848,13 @@ private fun NetflixEpisodeRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val durText = if (episode.durationMs > 0L) FormatUtils.formatWatchTimeHuman(episode.durationMs) else episode.containerFormat
+                    val metaLine = if (durText.equals(episode.resolutionLabel, ignoreCase = true)) {
+                        durText
+                    } else {
+                        "$durText • ${episode.resolutionLabel}"
+                    }
                     Text(
-                        text = "$durText • ${episode.resolutionLabel}",
+                        text = metaLine,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (episode.progressFraction > 0.01f) accent else visualConfig.inkSecondary,
                     )

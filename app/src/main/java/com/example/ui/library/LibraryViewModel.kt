@@ -379,6 +379,14 @@ class LibraryViewModel(
         controlState.update { it.copy(selectedTitleGroupKey = null) }
     }
 
+    fun ensureEpisodeClips(episodes: List<VideoItem>) {
+        if (episodes.isEmpty()) return
+        viewModelScope.launch {
+            val currentSettings = preferences.settings.first()
+            repository.ensureEpisodeClips(episodes, currentSettings)
+        }
+    }
+
     fun updateDailyGoalMinutes(minutes: Int) {
         viewModelScope.launch { preferences.updateDailyGoalMinutes(minutes) }
     }
@@ -441,7 +449,8 @@ class LibraryViewModel(
     fun linkFolder(treeUri: Uri) {
         viewModelScope.launch {
             controlState.update { it.copy(isScanning = true, statusBanner = null) }
-            when (val res = repository.linkFolder(treeUri)) {
+            val currentSettings = preferences.settings.first()
+            when (val res = repository.linkFolder(treeUri, currentSettings)) {
                 is SandboxResult.Success -> {
                     refreshCacheMetrics()
                     controlState.update {
@@ -476,7 +485,8 @@ class LibraryViewModel(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             controlState.update { it.copy(isScanning = true) }
-            when (val res = repository.importDirectVideos(uris)) {
+            val currentSettings = preferences.settings.first()
+            when (val res = repository.importDirectVideos(uris, currentSettings)) {
                 is SandboxResult.Success -> {
                     refreshCacheMetrics()
                     controlState.update { it.copy(isScanning = false) }

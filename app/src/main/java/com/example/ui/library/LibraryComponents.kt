@@ -852,9 +852,8 @@ fun SeriesEpisodesSheetContent(
                                 .aspectRatio(16f / 9f)
                                 .clip(RoundedCornerShape(10.dp)),
                         ) {
-                            PosterArtwork(
+                            EpisodeClipArtwork(
                                 thumbnailPath = episode.thumbnailPath,
-                                posterRemoteUrl = episode.posterRemoteUrl,
                                 accentColorArgb = episode.accentColorArgb,
                                 contentDescription = episode.title,
                                 modifier = Modifier.fillMaxSize(),
@@ -1019,4 +1018,75 @@ internal fun PosterArtwork(
         }
     }
 }
+
+/**
+ * Renders solely an episode's own video clip frame (never the series/anime cover poster).
+ */
+@Composable
+internal fun EpisodeClipArtwork(
+    thumbnailPath: String?,
+    accentColorArgb: Long,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val visualConfig = LocalLumaVisualConfig.current
+    val qualityMode = visualConfig.thumbnailQualityMode
+    val thumbFile = remember(thumbnailPath) {
+        thumbnailPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    val targetSize = remember(qualityMode, visualConfig.enableMaxRenderMode) {
+        if (visualConfig.enableMaxRenderMode || qualityMode == ThumbnailQualityMode.NATIVE_2160P) {
+            CoilSize.ORIGINAL
+        } else {
+            val px = qualityMode.maxWidthPx.coerceIn(480, 2160)
+            CoilSize(px, (px * 9) / 16)
+        }
+    }
+
+    Box(modifier = modifier) {
+        if (thumbFile != null) {
+            val clipRequest = remember(thumbFile.absolutePath, targetSize) {
+                ImageRequest.Builder(context)
+                    .data(thumbFile)
+                    .size(targetSize)
+                    .precision(Precision.INEXACT)
+                    .crossfade(180)
+                    .build()
+            }
+            AsyncImage(
+                model = clipRequest,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            val accent = Color(accentColorArgb)
+            val fallbackHighlight = visualConfig.posterAccentColor
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.60f),
+                                AbyssalObsidian,
+                                fallbackHighlight.copy(alpha = 0.18f),
+                            ),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                LumaEnhancedIcon(
+                    imageVector = Icons.Rounded.VideoFile,
+                    contentDescription = contentDescription,
+                    tint = Color.White.copy(alpha = 0.28f),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+    }
+}
+
 

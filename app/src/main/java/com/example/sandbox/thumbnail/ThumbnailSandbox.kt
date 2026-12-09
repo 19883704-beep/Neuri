@@ -85,50 +85,84 @@ class ThumbnailSandbox(
                     val retriever = MediaMetadataRetriever()
                     try {
                         val parsedUri = Uri.parse(uriString)
+                        var opened = false
                         if (parsedUri.scheme == "file" && !parsedUri.path.isNullOrBlank()) {
-                            retriever.setDataSource(parsedUri.path)
-                        } else {
-                            retriever.setDataSource(context, parsedUri)
+                            opened = runCatching { retriever.setDataSource(parsedUri.path) }.isSuccess
                         }
-                        val durationMs = retriever.extractMetadata(
-                            MediaMetadataRetriever.METADATA_KEY_DURATION,
-                        )?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        if (!opened) {
+                            opened = runCatching { retriever.setDataSource(context, parsedUri) }.isSuccess
+                        }
+                        if (!opened) {
+                            opened = runCatching {
+                                context.contentResolver.openFileDescriptor(parsedUri, "r")?.use { pfd ->
+                                    retriever.setDataSource(pfd.fileDescriptor)
+                                }
+                            }.isSuccess
+                        }
 
-                        val width = retriever.extractMetadata(
-                            MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,
-                        )?.toIntOrNull()?.coerceIn(0, 16_384) ?: 0
+                        var durationMs = if (opened) {
+                            runCatching {
+                                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                    ?.toLongOrNull()?.coerceAtLeast(0L)
+                            }.getOrNull() ?: 0L
+                        } else {
+                            0L
+                        }
 
-                        val height = retriever.extractMetadata(
-                            MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,
-                        )?.toIntOrNull()?.coerceIn(0, 16_384) ?: 0
+                        var width = if (opened) {
+                            runCatching {
+                                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                                    ?.toIntOrNull()?.coerceIn(0, 16_384)
+                            }.getOrNull() ?: 0
+                        } else {
+                            0
+                        }
+
+                        var height = if (opened) {
+                            runCatching {
+                                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                                    ?.toIntOrNull()?.coerceIn(0, 16_384)
+                            }.getOrNull() ?: 0
+                        } else {
+                            0
+                        }
+
+                        if (durationMs == 0L || width == 0 || height == 0) {
+                            val fallbackMeta = extractBasicTrackInfoWithExtractor(parsedUri)
+                            if (durationMs == 0L && fallbackMeta.first > 0L) durationMs = fallbackMeta.first
+                            if (width == 0 && fallbackMeta.second > 0) width = fallbackMeta.second
+                            if (height == 0 && fallbackMeta.third > 0) height = fallbackMeta.third
+                        }
 
                         var accentColor = 0xFF0E293BL
                         val savedPath = if (thumbFile.exists() && thumbFile.length() > 0L) {
                             runCatching { thumbFile.setLastModified(System.currentTimeMillis()) }
                             thumbFile.absolutePath
-                        } else {
-                            val targetUs = when {
-                                durationMs > 8000L -> (durationMs * 1000L) / 7L
-                                durationMs > 1000L -> 1_000_000L
-                                else -> 0L
-                            }
-                            val rawFrame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && qualityMode.maxWidthPx > 0) {
-                                runCatching {
-                                    retriever.getScaledFrameAtTime(
-                                        targetUs,
-                                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                        qualityMode.maxWidthPx,
-                                        qualityMode.maxWidthPx,
-                                    )
-                                }.getOrNull()
-                            } else {
-                                null
-                            } ?: retriever.getFrameAtTime(
-                                targetUs,
-                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                            )
+                        } else if (opened) {
+                            val candidateTimesUs = buildCandidateFrameTimesUs(durationMs)
+                            var chosenFrame: Bitmap? = null
+                            var fallbackDarkFrame: Bitmap? = null
 
-                            if (rawFrame != null && rawFrame.width in 1..16_384 && rawFrame.height in 1..16_384) {
+                            for (timeUs in candidateTimesUs) {
+                                val frame = extractFrameSafe(retriever, timeUs, qualityMode.maxWidthPx)
+                                    ?: continue
+                                if (frame.width !in 1..16_384 || frame.height !in 1..16_384) {
+                                    frame.recycle()
+                                    continue
+                                }
+                                if (!isMostlyDarkFrame(frame)) {
+                                    fallbackDarkFrame?.recycle()
+                                    chosenFrame = frame
+                                    break
+                                } else if (fallbackDarkFrame == null) {
+                                    fallbackDarkFrame = frame
+                                } else {
+                                    frame.recycle()
+                                }
+                            }
+
+                            val rawFrame = chosenFrame ?: fallbackDarkFrame
+                            if (rawFrame != null) {
                                 val scaled = downscaleBitmap(rawFrame, maxWidth = qualityMode.maxWidthPx)
                                 if (scaled !== rawFrame) rawFrame.recycle()
                                 accentColor = extractDominantGlowColor(scaled)
@@ -141,9 +175,10 @@ class ThumbnailSandbox(
                                 }
                                 thumbFile.absolutePath
                             } else {
-                                rawFrame?.recycle()
                                 null
                             }
+                        } else {
+                            null
                         }
 
                         ExtractedMediaPreview(
@@ -159,6 +194,108 @@ class ThumbnailSandbox(
                 }
                 result ?: error("Tiempo de espera agotado al extraer fotograma")
             }
+        }
+    }
+
+    private fun buildCandidateFrameTimesUs(durationMs: Long): List<Long> {
+        if (durationMs <= 0L) {
+            return listOf(25_000_000L, 10_000_000L, 2_000_000L, 0L, -1L)
+        }
+        val durUs = durationMs * 1000L
+        return buildList {
+            if (durationMs > 8_000L) {
+                add(durUs / 7L)
+                add(durUs / 3L)
+                add(durUs / 2L)
+            } else if (durationMs > 1_500L) {
+                add(durUs / 3L)
+                add(1_000_000L)
+            }
+            add(0L)
+            add(-1L)
+        }.distinct()
+    }
+
+    private fun extractFrameSafe(
+        retriever: MediaMetadataRetriever,
+        timeUs: Long,
+        maxWidthPx: Int,
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && maxWidthPx > 0) {
+            val scaled = runCatching {
+                retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    maxWidthPx,
+                    maxWidthPx,
+                )
+            }.getOrNull()
+            if (scaled != null) return scaled
+        }
+        return runCatching {
+            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        }.getOrNull()
+    }
+
+    private fun isMostlyDarkFrame(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return true
+        val stepX = (w / 8).coerceAtLeast(1)
+        val stepY = (h / 8).coerceAtLeast(1)
+        var samples = 0
+        var brightSamples = 0
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val pixel = bitmap.getPixel(x, y)
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                val luma = (r * 299 + g * 587 + b * 114) / 1000
+                if (luma > 24) brightSamples++
+                samples++
+                x += stepX
+            }
+            y += stepY
+        }
+        return samples > 0 && (brightSamples.toFloat() / samples.toFloat()) < 0.12f
+    }
+
+    private fun extractBasicTrackInfoWithExtractor(parsedUri: Uri): Triple<Long, Int, Int> {
+        val extractor = android.media.MediaExtractor()
+        return try {
+            val setOk = if (parsedUri.scheme == "file" && !parsedUri.path.isNullOrBlank()) {
+                runCatching { extractor.setDataSource(parsedUri.path!!) }.isSuccess
+            } else {
+                runCatching { extractor.setDataSource(context, parsedUri, null) }.isSuccess
+            }
+            if (!setOk) return Triple(0L, 0, 0)
+            var durationMs = 0L
+            var width = 0
+            var height = 0
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) {
+                    if (format.containsKey(android.media.MediaFormat.KEY_WIDTH)) {
+                        width = format.getInteger(android.media.MediaFormat.KEY_WIDTH).coerceIn(0, 16_384)
+                    }
+                    if (format.containsKey(android.media.MediaFormat.KEY_HEIGHT)) {
+                        height = format.getInteger(android.media.MediaFormat.KEY_HEIGHT).coerceIn(0, 16_384)
+                    }
+                    if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) {
+                        durationMs = (format.getLong(android.media.MediaFormat.KEY_DURATION) / 1000L).coerceAtLeast(0L)
+                    }
+                    break
+                }
+            }
+            Triple(durationMs, width, height)
+        } catch (_: Throwable) {
+            Triple(0L, 0, 0)
+        } finally {
+            runCatching { extractor.release() }
         }
     }
 

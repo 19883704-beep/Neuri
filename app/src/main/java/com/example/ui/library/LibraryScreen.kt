@@ -400,6 +400,7 @@ fun LibraryScreen(
                     viewModel.updateEnableDemoVideo(false)
                     viewModel.closeTitleDetail()
                 },
+                onEnsureEpisodeClips = viewModel::ensureEpisodeClips,
             )
         }
     }

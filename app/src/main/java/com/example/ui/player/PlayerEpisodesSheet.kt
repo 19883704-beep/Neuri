@@ -170,10 +170,10 @@ private fun NetflixEpisodeCarouselCard(
         episode.seasonNumber?.let { append("T$it · ") }
         append("E${episode.episodeNumber ?: (index + 1)}")
     }
-    val model: Any? = episode.thumbnailPath
+    val model: File? = episode.thumbnailPath
         ?.takeIf { it.isNotBlank() }
         ?.let { File(it) }
-        ?: episode.posterRemoteUrl
+        ?.takeIf { it.exists() && it.length() > 0L }
 
     Surface(
         modifier = Modifier
@@ -211,6 +211,15 @@ private fun NetflixEpisodeCarouselCard(
                         contentDescription = episode.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.20f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(28.dp),
                     )
                 }
                 Box(
